@@ -1396,6 +1396,8 @@ def startup():
             and State.deploy_config.Password is not None
     ):
         task_handler.add(RemoteAccess.keep_ssh_alive(), 60)
+    from module.local_api.server import start_local_api
+    start_local_api()
 
 
 def clearup():
@@ -1404,6 +1406,8 @@ def clearup():
     all process will NOT EXIT after close electron app.
     """
     logger.info("Start clearup")
+    from module.local_api.server import stop_local_api
+    stop_local_api()
     RemoteAccess.kill_ssh_process()
     # close_discord_rpc()
     # stop_ocr_server_process()

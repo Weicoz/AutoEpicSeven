@@ -24,6 +24,7 @@ class ProcessManager:
         self.renderables_max_length = 400
         self.renderables_reduce_length = 80
         self._process: Process = None
+        self.current_func: str = ""
         self._process_locks: Dict[str, threading.Lock] = {}
         self.thd_log_queue_handler: threading.Thread = None
 
@@ -31,6 +32,7 @@ class ProcessManager:
         if not self.alive:
             if func is None:
                 func = get_config_mod(self.config_name)
+            self.current_func = func
             self._process = Process(
                 target=ProcessManager.run_process,
                 args=(
@@ -67,6 +69,7 @@ class ProcessManager:
                 self.renderables.append(
                     f"[{self.config_name}] exited. Reason: Manual stop\n"
                 )
+            self.current_func = ""
             if self.thd_log_queue_handler is not None:
                 self.thd_log_queue_handler.join(timeout=1)
                 if self.thd_log_queue_handler.is_alive():
@@ -161,7 +164,14 @@ class ProcessManager:
 
                 AutoEpicSeven(config_name=config_name).run(inflection.underscore(func))
             else:
-                logger.critical(f"No function matched: {func}")
+                from module.local_api.server import get_runnable_task_names
+
+                if func in get_runnable_task_names():
+                    from aes import AutoEpicSeven
+
+                    AutoEpicSeven(config_name=config_name).run(inflection.underscore(func))
+                else:
+                    logger.critical(f"No function matched: {func}")
             logger.info(f"[{config_name}] exited. Reason: Finish\n")
         except Exception as e:
             logger.exception(e)
