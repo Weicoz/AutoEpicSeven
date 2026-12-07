@@ -7,7 +7,12 @@ Set-Location C:\Users\weico\File\git\AutoEpicSeven
 .\.venv\Scripts\python.exe gui.py --host 127.0.0.1 --port 22669
 ```
 
-- WebUI 地址：`http://127.0.0.1:22669`（开启远程控制后同时显示公网访问 URL）
+- WebUI 地址：`http://127.0.0.1:22669`
+- 手机/远程访问（推荐使用 Tailscale 私有加密内网持久化转发，避免第三方 `app.pywebio.online` 502 不稳定）：
+  ```powershell
+  tailscale serve --bg --tcp=22669 tcp://127.0.0.1:22669
+  ```
+  启用后通过 `http://<你的Tailscale-IP>:22669` 永久固定访问。
 - 本机控制 API：`http://127.0.0.1:22670`（仅本机回环，Bearer Token 存于 `config/backup/local_api.token`）
 
 ## 2. CLI（`aesctl.py`）常用命令
