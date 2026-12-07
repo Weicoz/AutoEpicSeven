@@ -117,7 +117,7 @@ MAIN_GOTO_ALENCIA_HUB = ButtonWrapper(
     global_cn=Button(
         file='./assets/global_cn/activity/alencia_handbook/MAIN_GOTO_ALENCIA_HUB.png',
         area=(41, 514, 56, 522),
-        search=(21, 494, 76, 542),
+        search=(21, 494, 76, 620),
         color=(224, 177, 178),
         button=(41, 514, 56, 522),
     ),
