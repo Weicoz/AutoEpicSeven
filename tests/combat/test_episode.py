@@ -564,7 +564,7 @@ class EpisodePushTests(unittest.TestCase):
         self.assertEqual(parse_story_stamina('20/0'), (20, 0))
         self.assertEqual(parse_story_stamina('20/5000'), (20, 5000))
         self.assertEqual(parse_story_stamina('-20/374'), (20, 374))
-        for text in ('0/360', '-0/360', '20/-360', '--20/360', '20/', '/360', '20/360/360', ''):
+        for text in ('0/360', '-0/360', '20/-360', '--20/360', '20/', '/360', '20/360/360', '', '320/399', '100/500'):
             self.assertIsNone(parse_story_stamina(text))
 
     def test_captured_map_reads_frontier_and_excludes_locked_rows(self):

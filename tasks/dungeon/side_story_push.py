@@ -32,6 +32,10 @@ from tasks.dungeon.assets.assets_dungeon_story_push_side_story import (
 
 
 class SideStoryPushMixin:
+    MAX_SIDE_STORY_STAMINA_COST = 99
+    WATCH_RETRY_TIMEOUT = 10
+    WATCH_MAX_RETRIES = 2
+
     def _side_story_complete(self):
         # The final selected node retains a green completion badge. Earlier
         # completed rows carry the same badge, so its position must belong to
@@ -89,7 +93,11 @@ class SideStoryPushMixin:
         text = Ocr(OCR_SIDE_STORY_COST, lang=self._ocr_lang()).ocr_single_line(self.device.image)
         logger.attr('SideStoryCostAvailable', text)
         found = re.fullmatch(r'\s*(\d+)\s*/\s*(\d+)\s*', text)
-        return (int(found[1]), int(found[2])) if found and int(found[1]) > 0 else None
+        return (
+            (int(found[1]), int(found[2]))
+            if found and 0 < int(found[1]) <= self.MAX_SIDE_STORY_STAMINA_COST
+            else None
+        )
 
     def _push_side_story(self, limit=0, skip_first_screenshot=True):
         """Advance the game's current selection without entering activity menus.
@@ -102,6 +110,10 @@ class SideStoryPushMixin:
         self._side_story_identity_cache = None
         timeout = Timer(self.NAVIGATION_TIMEOUT, count=0).start()
         cost_timeout = Timer(12, count=0).clear()
+        watch_retry = Timer(self.WATCH_RETRY_TIMEOUT, count=0).clear()
+        watch_dispatched_available = None
+        watch_retries = 0
+        watch_low_stamina_count = 0
         pending = None
         entered = False
         result_seen = False
@@ -150,6 +162,10 @@ class SideStoryPushMixin:
                         completed.add(pending)
                     self.completed_stages += 1
                     pending, entered, result_seen = None, False, False
+                    watch_retry.clear()
+                    watch_dispatched_available = None
+                    watch_retries = 0
+                    watch_low_stamina_count = 0
                     timeout.reset()
                     if limit and self.completed_stages >= limit:
                         return 'stage_limit'
@@ -171,11 +187,36 @@ class SideStoryPushMixin:
                     # After dispatch, even a zero/unreadable balance can be
                     # the successful debit arriving before the story opens.
                     # Cost authorizes a NEW request only; never re-evaluate it
-                    # while the original watch is still awaiting entry.
+                    # before the retry window elapses, and only retry if the
+                    # balance stayed strictly unchanged (swallowed click).
                     if pending is not None:
+                        if (
+                            watch_dispatched_available is not None
+                            and watch_retries < self.WATCH_MAX_RETRIES
+                            and watch_retry.started()
+                            and watch_retry.reached()
+                        ):
+                            cost = self._side_story_cost()
+                            if (
+                                cost is not None
+                                and cost[1] == watch_dispatched_available
+                                and cost[1] >= cost[0]
+                            ):
+                                if self._click(SIDE_STORY_WATCH):
+                                    watch_retries += 1
+                                    watch_retry.reset()
+                                    timeout.reset()
+                                    logger.warning(
+                                        f'SideStory: watch click unentered after {self.WATCH_RETRY_TIMEOUT}s '
+                                        f'with unchanged stamina {cost[1]}, retry {watch_retries}/{self.WATCH_MAX_RETRIES}'
+                                    )
+                            else:
+                                watch_dispatched_available = None
+                                watch_retry.clear()
                         continue
                     cost = self._side_story_cost()
                     if cost is None:
+                        watch_low_stamina_count = 0
                         if not cost_timeout.started():
                             cost_timeout.start()
                         elif cost_timeout.reached():
@@ -183,21 +224,34 @@ class SideStoryPushMixin:
                         continue
                     cost_timeout.clear()
                     if cost[1] < cost[0]:
-                        return 'no_stamina'
+                        watch_low_stamina_count += 1
+                        if watch_low_stamina_count >= 2:
+                            return 'no_stamina'
+                        continue
+                    watch_low_stamina_count = 0
                     if pending is None and self._click(SIDE_STORY_WATCH):
                         # Watching spends stamina immediately. Dispatch once
                         # and await a story/list change; a repeated old frame
                         # cannot prove that the debit did not happen.
                         pending = identity
+                        watch_dispatched_available = cost[1]
+                        watch_retries = 0
+                        watch_retry.reset()
                 elif self.match_template_color(SIDE_STORY_READY, threshold=25):
+                    watch_low_stamina_count = 0
                     if self._click(SIDE_STORY_READY):
                         pending = identity
+                        watch_dispatched_available = None
+                        watch_retry.clear()
                 continue
 
             if self._story_visible():
                 # A positive departure ends this list visit. Unknown frames
                 # and ignored entry clicks alone do not invalidate its text.
                 self._side_story_identity_cache = None
+                watch_retry.clear()
+                watch_dispatched_available = None
+                watch_low_stamina_count = 0
                 entered = True
                 self._handle_story_skip()
                 continue
@@ -260,6 +314,7 @@ class SideStoryPushMixin:
             if self.is_in_main(interval=0) or self._map_ready() or self._is_episode_selector():
                 return 'wrong_start_page'
             if self._handle_dungeon_network_error(interval=self.ACTION_INTERVAL):
+                timeout.reset()
                 continue
             if not entered and timeout.reached():
                 return 'navigation_timeout'

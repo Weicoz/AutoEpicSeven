@@ -298,6 +298,54 @@ class StoryPushReplayTests(unittest.TestCase):
                 self.assertEqual(replay.task._push_side_story(), expected)
                 self.assertEqual(replay.actions, [])
 
+    def test_paid_watch_retries_after_timeout_only_when_stamina_unchanged(self):
+        # Swallowed click: still on same node with identical available stamina after 10s -> retry once.
+        frames = [
+            story_list('幸运兔兔！', SIDE_STORY_WATCH.name, story_cost=(20, 559), seconds=.5),
+            story_list('幸运兔兔！', SIDE_STORY_WATCH.name, story_cost=(20, 559), seconds=5),
+            story_list('幸运兔兔！', SIDE_STORY_WATCH.name, story_cost=(20, 559), seconds=5.5),
+            captured('212346-548', seconds=.5),
+            captured('212443-661', seconds=.5),
+        ]
+        with ControlledClock() as clock:
+            replay = EpisodeReplay(frames, clock)
+            self.assertEqual(replay.task._push_side_story(limit=1), 'stage_limit')
+            self.assertEqual(replay.clicks(SIDE_STORY_WATCH.name), [0, 2])
+            self.assertEqual(replay.task.completed_stages, 1)
+
+        # Debited balance: stamina decreased after 10s -> must never re-click.
+        for late_cost in ((20, 539), None):
+            frames = [
+                story_list('幸运兔兔！', SIDE_STORY_WATCH.name, story_cost=(20, 559), seconds=.5),
+                story_list('幸运兔兔！', SIDE_STORY_WATCH.name, story_cost=late_cost, seconds=11),
+                story_list('幸运兔兔！', SIDE_STORY_WATCH.name, story_cost=late_cost, seconds=12),
+                captured('212346-548', seconds=.5),
+                captured('212443-661', seconds=.5),
+            ]
+            with self.subTest(late_cost=late_cost), ControlledClock() as clock:
+                replay = EpisodeReplay(frames, clock)
+                self.assertEqual(replay.task._push_side_story(limit=1), 'stage_limit')
+                self.assertEqual(replay.clicks(SIDE_STORY_WATCH.name), [0])
+                self.assertEqual(replay.task.completed_stages, 1)
+
+    def test_single_frame_low_stamina_glitch_does_not_abort_watch(self):
+        frames = [
+            story_list('剧情', SIDE_STORY_WATCH.name, story_cost=(20, 15), seconds=.5),
+            story_list('剧情', SIDE_STORY_WATCH.name, story_cost=(20, 159), seconds=.2),
+            captured('212346-548', seconds=.5),
+            captured('212443-661', seconds=.5),
+        ]
+        with ControlledClock() as clock:
+            replay = EpisodeReplay(frames, clock)
+            self.assertEqual(replay.task._push_side_story(limit=1), 'stage_limit')
+            self.assertEqual(replay.clicks(SIDE_STORY_WATCH.name), [1])
+            self.assertEqual(replay.task.completed_stages, 1)
+
+        with ControlledClock() as clock:
+            replay = EpisodeReplay([captured('210426-104')], clock)
+            with patch.object(Ocr, 'ocr_single_line', return_value='320/399'):
+                self.assertIsNone(replay.task._side_story_cost())
+
     def test_prepare_affordability_has_no_main_star_read(self):
         with ControlledClock() as clock:
             replay = EpisodeReplay([scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 0))], clock)

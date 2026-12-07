@@ -72,13 +72,17 @@ def parse_stage_index(text):
     return int(found[1]) if found and int(found[1]) > 0 else None
 
 
+MAX_STORY_STAMINA_COST = 99
+
+
 def parse_story_stamina(text):
     """The prepare button displays cost / available, not a recovery counter."""
     # A leading debit mark can accompany the cost on the glowing button.
     # Return its positive spending amount; signs on available stamina and
     # additional tokens remain invalid rather than guessing a usable balance.
+    # Reject 3+ digit stage costs (e.g. stamina icon misread as '3' in '320/399').
     found = re.fullmatch(r'\s*-?\s*(\d+)\s*/\s*(\d+)\s*', text)
-    if not found or int(found[1]) <= 0:
+    if not found or not (0 < int(found[1]) <= MAX_STORY_STAMINA_COST):
         return None
     return int(found[1]), int(found[2])
 
