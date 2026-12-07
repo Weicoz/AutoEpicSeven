@@ -98,7 +98,14 @@ SERVER_REPEAT_RESOURCE_ICONS = {
 REPEAT_RESOURCE_SNAPSHOT_UNAVAILABLE = "__repeat_combat_unavailable__"
 
 
-def calculate_server_repeat_leif_count(stamina: int, maximum: int = 50) -> int:
+SERVER_REPEAT_LEIF_MAX = 50
+SERVER_REPEAT_COUNTER_MAX_PER_STEP = 100
+
+
+def calculate_server_repeat_leif_count(
+    stamina: int,
+    maximum: int = SERVER_REPEAT_LEIF_MAX,
+) -> int:
     """Convert owned stamina into whole server-repeat Leif units."""
     return min(max(int(stamina), 0) // SERVER_REPEAT_LEIF_STAMINA, maximum)
 
@@ -173,15 +180,21 @@ class CombatRepeatMixin:
             return 2
         return 1
 
+    def _repeat_leif_budget_max(self) -> int:
+        return SERVER_REPEAT_LEIF_MAX * self._repeat_leif_step()
+
+    def _repeat_leif_counter_max(self) -> int:
+        return SERVER_REPEAT_COUNTER_MAX_PER_STEP * self._repeat_leif_step()
+
     def _repeat_combat_leif_count(self) -> int:
         value = getattr(self.config, "Combat_RepeatCombatLeifCount", 1)
+        step = self._repeat_leif_step()
         count = self._sanitize_combat_count(
             value,
             default=1,
-            max_value=50,
+            max_value=self._repeat_leif_budget_max(),
             name="RepeatCombatLeifCount",
         )
-        step = self._repeat_leif_step()
         # The configured value is a Leif budget, not a count of button clicks.
         # Dimensional Hunt starts at two and each +/-1 click changes it by two.
         # Honor the agreed minimum of two, but round larger odd budgets down
@@ -404,7 +417,10 @@ class CombatRepeatMixin:
     def _ensure_repeat_leif_count(self, requested: int) -> bool:
         current, maximum = self._ocr_repeat_leif_counter()
         step = self._repeat_leif_step()
-        if not step <= current <= maximum <= 50 or current % step:
+        if (
+            not step <= current <= maximum <= self._repeat_leif_counter_max()
+            or current % step
+        ):
             return False
 
         # Clamp in Leif units, then remove an incomplete run at the upper

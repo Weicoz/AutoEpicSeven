@@ -18,6 +18,7 @@
 4. `ce0854b6`：上游同步与新活动检测（`scripts/sync_upstream.py` + `GET /api/v1/upstream` + `aesctl.py upstream` + `aes_upstream` 第 7 个 MCP 工具 + 每日自动同步 `master` workflow）。
 5. `934dd8b0`：补充 Tailscale Serve 固定远程访问方案说明。
 6. 控制面加固与标准验证门禁：修复 IPv6 `Host` 校验、`replace_running` 停止超时防误报、配置键白名单与类型校验、并发写锁；新增 `tests/webui/test_sync_upstream.py` 与 `scripts/verify.py`（`weicoz-verify` 快检/全检与标准结论行）。
+7. 讨伐异界服务端托管上限修复：在 `tasks/dungeon/repeat.py` 按步长放宽服务端托管配置上限（普通 `50` / 异界 `100`）与计数器 OCR 安全上界（普通 `100` / 异界 `200`），解决 `2/74` 等高上限讨伐异界计数器被 `<= 50` 误拒导致 30s 超时的问题，并补齐单测。
 
 ## 相关文档
 
