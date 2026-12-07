@@ -55,8 +55,11 @@ args:    ["C:\\Users\\weico\\File\\git\\AutoEpicSeven\\aes_mcp.py"]
 1. 业务代码放独立目录 `tasks/<your_feature>/`；
 2. 配置声明写 `module/config/argument/task.yaml`、`argument.yaml` 与 `i18n/zh-CN.json`，运行 `.\.venv\Scripts\python.exe -m module.config.config_updater` 同步生成文件；
 3. 在 `aes.py` 的 `AutoEpicSeven` 类增加对应小写下划线方法（API/CLI/MCP 自动发现，无需改控制面代码）；
-4. 运行回归测试：
+4. 运行统一验证（遵循 `AGENTS.md` 中的 `weicoz-verify` 验证约定）：
    ```powershell
-   .\.venv\Scripts\python.exe -m unittest tests.webui.test_local_api
-   .\.venv\Scripts\python.exe -m unittest tests.combat.test_story_push tests.combat.test_episode
+   # 快检（敏感文件 + AutoUpdate + ty + ruff + 控制面与上游同步单测）
+   .\.venv\Scripts\python.exe scripts\verify.py --tier quick
+
+   # 全检（含支线/主线/手册回归；可加 --live 探测运行中控制面，加 --all-offline 跑上游全量离线套件）
+   .\.venv\Scripts\python.exe scripts\verify.py --tier full --base upstream/master
    ```

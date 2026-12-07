@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
 from typing import Any
 
 from module.local_api.client import LocalApiClient, LocalApiError
+
+_INT_RE = re.compile(r"^-?(?:0|[1-9]\d*)$")
+_FLOAT_RE = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+(?:[eE][+-]?\d+)?|[eE][+-]?\d+)$")
 
 
 def parse_kv_pairs(items: list[str]) -> dict[str, Any]:
@@ -29,17 +34,17 @@ def _parse_scalar(raw: str) -> Any:
         return ""
     if text.lower() in ("true", "false", "null"):
         return json.loads(text.lower())
-    if text.startswith("{") or text.startswith("[") or text.startswith('"'):
+    if text.startswith(("{", "[", '"')):
         try:
             return json.loads(text)
         except json.JSONDecodeError:
             return raw
-    if text.lstrip("-").isdigit():
+    if _INT_RE.fullmatch(text):
         return int(text)
-    try:
-        return float(text)
-    except ValueError:
-        return raw
+    if _FLOAT_RE.fullmatch(text):
+        parsed = float(text)
+        return parsed if math.isfinite(parsed) else raw
+    return raw
 
 
 def build_parser() -> argparse.ArgumentParser:

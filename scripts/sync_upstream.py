@@ -16,10 +16,18 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
+DEFAULT_TEST_MODULES: tuple[str, ...] = (
+    "tests.webui.test_local_api",
+    "tests.webui.test_sync_upstream",
+    "tests.combat.test_story_push",
+    "tests.combat.test_episode",
+    "tests.activity.test_alencia_handbook",
+)
 ACTIVITY_PREFIXES = (
     "tasks/activity/",
     "assets/global_cn/activity/",
@@ -36,17 +44,23 @@ def _git_env() -> dict[str, str]:
 
 
 def _run_git(args: list[str], *, check: bool = True, timeout: int = 60) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=str(ROOT_DIR),
-        env=_git_env(),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        check=check,
-    )
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(ROOT_DIR),
+            env=_git_env(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=check,
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "").strip()
+        raise RuntimeError(f"git {' '.join(args)} failed (exit {exc.returncode}): {detail}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"git {' '.join(args)} timed out after {timeout}s") from exc
 
 
 def check_upstream(*, fetch: bool = True, upstream: str = "upstream", branch: str = "master") -> dict[str, Any]:
@@ -124,6 +138,7 @@ def sync_upstream(
     branch: str = "master",
     push: bool = False,
     run_tests: bool = True,
+    test_modules: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     info = check_upstream(fetch=True, upstream=upstream, branch=branch)
     if info["working_tree_dirty"]:
@@ -131,6 +146,7 @@ def sync_upstream(
     if not info["has_updates"]:
         return {"status": "up_to_date", "synced": False, "details": info}
 
+    prev_head = _run_git(["rev-parse", "HEAD"]).stdout.strip()
     remote_ref = f"{upstream}/{branch}"
     # 1. Rebase current local branch onto upstream/master safely
     rebase = _run_git(["rebase", remote_ref], check=False, timeout=90)
@@ -146,25 +162,29 @@ def sync_upstream(
     if info["branch"] != branch:
         _run_git(["fetch", upstream, f"{branch}:{branch}"], check=False)
 
-    # 3. Run fast offline regression tests before pushing
+    # 3. Run offline regression tests covering local customizations before pushing
     test_summary = "skipped"
     if run_tests:
+        modules = tuple(test_modules) if test_modules is not None else DEFAULT_TEST_MODULES
         py = ROOT_DIR / ".venv" / "Scripts" / "python.exe"
         py_cmd = str(py) if py.is_file() else sys.executable
         test_proc = subprocess.run(
-            [py_cmd, "-m", "unittest", "tests.webui.test_local_api"],
+            [py_cmd, "-m", "unittest", *modules],
             cwd=str(ROOT_DIR),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=120,
+            timeout=360,
+            check=False,
         )
         if test_proc.returncode != 0:
             raise RuntimeError(
-                f"Post-rebase tests failed (exit {test_proc.returncode}):\n{test_proc.stderr[-800:]}"
+                f"Post-rebase tests failed (exit {test_proc.returncode}); "
+                f"pre-rebase HEAD was {prev_head[:8]} (recover with: git reset --hard {prev_head[:8]}):\n"
+                f"{test_proc.stderr[-800:]}"
             )
-        test_summary = "passed (tests.webui.test_local_api)"
+        test_summary = f"passed ({', '.join(modules)})"
 
     pushed_refs: list[str] = []
     if push:
@@ -224,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             res = sync_upstream(push=args.push, run_tests=not args.skip_tests)
             print(json.dumps(res, ensure_ascii=False, indent=2))
-    except Exception as exc:
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1
     return 0

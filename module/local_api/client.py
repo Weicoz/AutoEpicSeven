@@ -76,6 +76,7 @@ class LocalApiClient:
         *,
         params: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         if params:
@@ -93,8 +94,9 @@ class LocalApiClient:
             headers["Content-Type"] = "application/json; charset=utf-8"
 
         req = urllib.request.Request(url, data=data, headers=headers, method=method.upper())
+        req_timeout = self.timeout if timeout is None else timeout
         try:
-            with self._opener.open(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=req_timeout) as resp:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as exc:
@@ -102,7 +104,7 @@ class LocalApiClient:
             try:
                 payload = json.loads(raw)
                 msg = payload.get("error", raw) if isinstance(payload, dict) else raw
-            except Exception:
+            except (json.JSONDecodeError, ValueError):
                 payload = raw
                 msg = raw
             raise LocalApiError(f"HTTP {exc.code}: {msg}", status=exc.code, payload=payload) from exc
@@ -157,4 +159,10 @@ class LocalApiClient:
         return self.request("GET", "/api/v1/logs", params={"config": config, "lines": lines})
 
     def upstream(self, fetch: bool = True) -> dict[str, Any]:
-        return self.request("GET", "/api/v1/upstream", params={"fetch": "1" if fetch else "0"})
+        req_timeout = max(self.timeout, 70.0) if fetch else self.timeout
+        return self.request(
+            "GET",
+            "/api/v1/upstream",
+            params={"fetch": "1" if fetch else "0"},
+            timeout=req_timeout,
+        )

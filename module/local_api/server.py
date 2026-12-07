@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -56,6 +57,8 @@ _STATE_LABELS = {
 }
 
 _SERVER_LOCK = threading.Lock()
+_CONFIG_LOCK = threading.Lock()
+_RUN_LOCK = threading.Lock()
 _ACTIVE_SERVER: LocalApiServer | None = None
 
 
@@ -106,9 +109,7 @@ def get_runnable_task_names() -> set[str]:
         for task_name in tasks:
             if task_name == "Alas":
                 continue
-            if get_tool_runner(task_name) is not None:
-                names.add(task_name)
-            elif inflection.underscore(task_name) in methods:
+            if get_tool_runner(task_name) is not None or inflection.underscore(task_name) in methods:
                 names.add(task_name)
     return names
 
@@ -131,7 +132,7 @@ def ensure_token(token_path: Path | None = None) -> str:
 def _list_instances() -> list[str]:
     try:
         items = list(alas_instance(include_default=False))
-    except Exception:
+    except (OSError, ValueError, RuntimeError):
         items = []
     if not items:
         cfg_dir = ROOT_DIR / "config"
@@ -191,32 +192,86 @@ def _flatten_updates(updates: dict[str, Any], prefix: str = "") -> list[tuple[li
     return pairs
 
 
-def _coerce_value(value: Any, spec: dict[str, Any] | None) -> Any:
-    if not isinstance(spec, dict):
-        return value
+def _coerce_value(value: Any, spec: dict[str, Any], key: str = "") -> Any:
+    label = f" for {key!r}" if key else ""
     default = spec.get("value")
     arg_type = spec.get("type")
+    value_type = spec.get("valuetype")
     options = spec.get("option")
+
     if isinstance(default, bool) or arg_type == "checkbox":
-        if isinstance(value, str):
+        if isinstance(value, bool):
+            coerced: Any = value
+        elif isinstance(value, int) and value in (0, 1):
+            coerced = bool(value)
+        elif isinstance(value, str):
             low = value.strip().lower()
             if low in ("true", "1", "yes", "on"):
-                return True
-            if low in ("false", "0", "no", "off"):
-                return False
-        return bool(value)
-    if isinstance(default, int) and not isinstance(default, bool):
-        if isinstance(value, str) and value.strip().lstrip("-").isdigit():
-            value = int(value.strip())
-    elif isinstance(default, float):
-        if isinstance(value, str):
+                coerced = True
+            elif low in ("false", "0", "no", "off"):
+                coerced = False
+            else:
+                raise ValueError(f"Invalid boolean value {value!r}{label}")
+        else:
+            raise ValueError(f"Invalid boolean value {value!r}{label}")
+    elif isinstance(default, int) and not isinstance(default, bool):
+        if isinstance(value, bool):
+            raise ValueError(f"Invalid integer value {value!r}{label}")
+        if isinstance(value, int):
+            coerced = value
+        elif isinstance(value, str):
             try:
-                value = float(value.strip())
-            except ValueError:
-                pass
-    if isinstance(options, list) and options and value not in options:
-        raise ValueError(f"Value {value!r} not in allowed options {options}")
-    return value
+                coerced = int(value.strip())
+            except ValueError as exc:
+                raise ValueError(f"Invalid integer value {value!r}{label}") from exc
+        else:
+            raise ValueError(f"Invalid integer value {value!r}{label}")
+    elif isinstance(default, float):
+        if isinstance(value, bool):
+            raise ValueError(f"Invalid float value {value!r}{label}")
+        try:
+            parsed = float(value.strip()) if isinstance(value, str) else float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid float value {value!r}{label}") from exc
+        if not math.isfinite(parsed):
+            raise ValueError(f"Non-finite float value {value!r}{label}")
+        coerced = parsed
+    elif isinstance(default, str) or value_type == "str":
+        if isinstance(value, str):
+            coerced = value
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError(f"Non-finite value {value!r}{label}")
+            coerced = str(value)
+        else:
+            raise ValueError(f"Invalid string value {value!r}{label}")
+    else:
+        coerced = value
+
+    if isinstance(options, list) and options and coerced not in options:
+        raise ValueError(f"Value {coerced!r} not in allowed options {options}{label}")
+    return coerced
+
+
+def _prepare_config_updates(
+    updates: Any,
+    args_json: dict[str, Any],
+) -> list[tuple[list[str], Any]]:
+    if not isinstance(updates, dict) or not updates:
+        raise ValueError("updates must be a non-empty JSON object")
+    pairs = _flatten_updates(updates)
+    prepared: list[tuple[list[str], Any]] = []
+    for parts, raw_val in pairs:
+        task_name, grp_name, arg_name = parts
+        key = ".".join(parts)
+        task_spec = args_json.get(task_name)
+        grp_spec = task_spec.get(grp_name) if isinstance(task_spec, dict) else None
+        spec = grp_spec.get(arg_name) if isinstance(grp_spec, dict) else None
+        if spec is None or type(spec) is not dict:
+            raise ValueError(f"Unknown config key: {key!r}")
+        coerced = _coerce_value(raw_val, spec, key=key)
+        prepared.append((parts, coerced))
+    return prepared
 
 
 def build_status(config_name: str | None = None) -> dict[str, Any]:
@@ -265,7 +320,7 @@ def build_status(config_name: str | None = None) -> dict[str, Any]:
     try:
         if RemoteAccess.is_alive():
             remote_url = RemoteAccess.get_entry_point()
-    except Exception:
+    except (OSError, RuntimeError, AttributeError):
         remote_url = None
 
     return {
@@ -366,24 +421,19 @@ def get_config_data(config_name: str | None = None, task: str | None = None) -> 
     return {"config": selected, "data": raw}
 
 
-def update_config_data(config_name: str | None, updates: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(updates, dict) or not updates:
-        raise ValueError("updates must be a non-empty JSON object")
+def update_config_data(config_name: str | None, updates: Any) -> dict[str, Any]:
     selected = _resolve_config_name(config_name)
     args_json = _load_json_dict(ARGS_JSON_PATH)
-    pairs = _flatten_updates(updates)
+    prepared = _prepare_config_updates(updates, args_json)
 
     cfg_path = _resolve_config_path(selected)
-    data = _read_config_raw(selected)
-    applied: dict[str, Any] = {}
-    for parts, raw_val in pairs:
-        task_name, grp_name, arg_name = parts
-        spec = args_json.get(task_name, {}).get(grp_name, {}).get(arg_name)
-        coerced = _coerce_value(raw_val, spec)
-        deep_set(data, keys=parts, value=coerced)
-        applied[".".join(parts)] = coerced
-
-    atomic_write(str(cfg_path), json.dumps(data, ensure_ascii=False, indent=2))
+    with _CONFIG_LOCK:
+        data = _read_config_raw(selected)
+        applied: dict[str, Any] = {}
+        for parts, coerced in prepared:
+            deep_set(data, keys=parts, value=coerced)
+            applied[".".join(parts)] = coerced
+        atomic_write(str(cfg_path), json.dumps(data, ensure_ascii=False, indent=2))
     logger.info(f"[LocalAPI] Save config {cfg_path}, updated={applied}")
     return {"config": selected, "updated": applied}
 
@@ -404,33 +454,42 @@ def run_task_action(
             f"Unsupported task {task!r}. Use 'alas' or one of: {sorted(runnable)}"
         )
 
-    mgr = ProcessManager.get_manager(selected)
-    stopped_previous = False
-    if mgr.alive:
-        if not replace_running:
-            raise RuntimeError(
-                f"Instance {selected!r} is already running ({getattr(mgr, 'current_func', '') or 'alas'}). "
-                "Pass replace_running=true or stop it first."
-            )
-        mgr.stop()
-        stopped_previous = True
-        deadline = time.monotonic() + 5.0
-        while mgr.alive and time.monotonic() < deadline:
-            time.sleep(0.1)
+    # Validate updates before stopping any currently running task.
+    if updates is not None:
+        _prepare_config_updates(updates, _load_json_dict(ARGS_JSON_PATH))
 
-    updated_fields: dict[str, Any] = {}
-    if updates:
-        updated_fields = update_config_data(selected, updates)["updated"]
+    with _RUN_LOCK:
+        mgr = ProcessManager.get_manager(selected)
+        stopped_previous = False
+        if mgr.alive:
+            if not replace_running:
+                raise RuntimeError(
+                    f"Instance {selected!r} is already running ({getattr(mgr, 'current_func', '') or 'alas'}). "
+                    "Pass replace_running=true or stop it first."
+                )
+            mgr.stop()
+            stopped_previous = True
+            deadline = time.monotonic() + 5.0
+            while mgr.alive and time.monotonic() < deadline:
+                time.sleep(0.1)
+            if mgr.alive:
+                raise RuntimeError(
+                    f"Timed out waiting for previous task on {selected!r} to stop; new task {task!r} was not started."
+                )
 
-    mgr.start(task)
-    return {
-        "config": selected,
-        "task": task,
-        "started": True,
-        "stopped_previous": stopped_previous,
-        "updated": updated_fields,
-        "state": _STATE_LABELS.get(mgr.state, str(mgr.state)),
-    }
+        updated_fields: dict[str, Any] = {}
+        if updates is not None:
+            updated_fields = update_config_data(selected, updates)["updated"]
+
+        mgr.start(task)
+        return {
+            "config": selected,
+            "task": task,
+            "started": True,
+            "stopped_previous": stopped_previous,
+            "updated": updated_fields,
+            "state": _STATE_LABELS.get(mgr.state, str(mgr.state)),
+        }
 
 
 def stop_task_action(config_name: str | None = None, stop_all: bool = False) -> dict[str, Any]:
@@ -507,6 +566,16 @@ def get_logs_data(config_name: str | None = None, lines: int = 50) -> dict[str, 
     }
 
 
+def _extract_host(host_header: str) -> str:
+    raw = host_header.strip().lower()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[: end + 1] if end != -1 else raw
+    return raw.split(":", 1)[0]
+
+
 class LocalApiServer:
     """Thread-backed local HTTP server wrapping ProcessManager & config APIs."""
 
@@ -527,13 +596,16 @@ class LocalApiServer:
     @property
     def address(self) -> tuple[str, int]:
         if self._httpd is not None:
-            return self._httpd.server_address[:2]
+            raw_host, raw_port = self._httpd.server_address[:2]
+            host = raw_host.decode("ascii") if isinstance(raw_host, (bytes, bytearray)) else str(raw_host)
+            return (host, int(raw_port))
         return (self.host, self.port)
 
     @property
     def url(self) -> str:
         host, port = self.address
-        return f"http://{host}:{port}"
+        formatted = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        return f"http://{formatted}:{port}"
 
     def start(self) -> None:
         if self._httpd is not None:
@@ -543,7 +615,7 @@ class LocalApiServer:
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: Any) -> None:
                 logger.debug(f"[LocalAPI] {self.address_string()} - {format % args}")
 
             def _send_json(self, status: int, payload: dict[str, Any]) -> None:
@@ -560,7 +632,7 @@ class LocalApiServer:
                 if self.headers.get("X-Forwarded-For") or self.headers.get("Forwarded"):
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forwarded requests rejected"})
                     return False
-                host_hdr = (self.headers.get("Host") or "").split(":")[0].lower()
+                host_hdr = _extract_host(self.headers.get("Host") or "")
                 if host_hdr and host_hdr not in ("127.0.0.1", "localhost", "[::1]"):
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": f"Forbidden Host header: {host_hdr}"})
                     return False
@@ -587,7 +659,7 @@ class LocalApiServer:
                 raw = self.rfile.read(length)
                 data = json.loads(raw.decode("utf-8"))
                 if not isinstance(data, dict):
-                    raise ValueError("JSON body must be an object")
+                    raise TypeError("JSON body must be an object")
                 return data
 
             def _dispatch(self, method: str) -> None:
@@ -616,7 +688,10 @@ class LocalApiServer:
                         fetch_q = (qs.get("fetch", ["1"])[0] or "1").lower() not in ("0", "false", "no")
                         from scripts.sync_upstream import check_upstream
 
-                        self._send_json(HTTPStatus.OK, check_upstream(fetch=fetch_q))
+                        try:
+                            self._send_json(HTTPStatus.OK, check_upstream(fetch=fetch_q))
+                        except RuntimeError as exc:
+                            self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
                     elif method == "PATCH" and path == "/api/v1/config":
                         body = self._read_json_body()
                         result = update_config_data(body.get("config") or cfg_q, body.get("updates"))
@@ -641,21 +716,21 @@ class LocalApiServer:
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown route: {method} {path}"})
                 except KeyError as exc:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-                except ValueError as exc:
+                except (ValueError, TypeError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 except RuntimeError as exc:
                     self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     logger.exception(exc)
                     self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
 
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None:
                 self._dispatch("GET")
 
-            def do_POST(self) -> None:  # noqa: N802
+            def do_POST(self) -> None:
                 self._dispatch("POST")
 
-            def do_PATCH(self) -> None:  # noqa: N802
+            def do_PATCH(self) -> None:
                 self._dispatch("PATCH")
 
         self._httpd = ThreadingHTTPServer((self.host, self.port), Handler)

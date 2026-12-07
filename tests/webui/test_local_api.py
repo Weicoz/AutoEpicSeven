@@ -74,16 +74,36 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(ctx2.exception.status, 401)
 
         # Forwarded header -> 403 even with valid token
-        req = urllib.request.Request(
+        for fwd_hdr in ({"X-Forwarded-For": "1.2.3.4"}, {"Forwarded": "for=1.2.3.4"}):
+            req = urllib.request.Request(
+                f"{self.server.url}/api/v1/health",
+                headers={"Authorization": f"Bearer {self.token}", **fwd_hdr},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx3:
+                self.opener.open(req)
+            self.assertEqual(ctx3.exception.code, 403)
+
+        # Spoofed Host header -> 403
+        bad_host_req = urllib.request.Request(
             f"{self.server.url}/api/v1/health",
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "X-Forwarded-For": "1.2.3.4",
-            },
+            headers={"Authorization": f"Bearer {self.token}", "Host": "evil.example:22670"},
         )
-        with self.assertRaises(urllib.error.HTTPError) as ctx3:
-            self.opener.open(req)
-        self.assertEqual(ctx3.exception.code, 403)
+        with self.assertRaises(urllib.error.HTTPError) as ctx4:
+            self.opener.open(bad_host_req)
+        self.assertEqual(ctx4.exception.code, 403)
+
+        # IPv6 loopback Host header with port -> 200 OK
+        ipv6_req = urllib.request.Request(
+            f"{self.server.url}/api/v1/health",
+            headers={"Authorization": f"Bearer {self.token}", "Host": "[::1]:22670"},
+        )
+        with self.opener.open(ipv6_req) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(json.loads(resp.read().decode("utf-8")), {"ok": True})
+
+        # IPv6 URL formatting wraps address in brackets
+        ipv6_server = LocalApiServer(host="::1", port=22670, token=self.token)
+        self.assertEqual(ipv6_server.url, "http://[::1]:22670")
 
     def test_path_traversal_config_rejected(self) -> None:
         with self.assertRaises(LocalApiError) as ctx:
@@ -173,11 +193,151 @@ class LocalApiTests(unittest.TestCase):
                     self.client.update_config({"Episode.Episode.Mode": "InvalidMode"}, config="tmp_unit_cfg")
                 self.assertEqual(bad_opt.exception.status, 400)
 
+                # Unknown key rejected without polluting config file
+                with self.assertRaises(LocalApiError) as bad_key:
+                    self.client.update_config({"Episode.Episode.MaxStage": 5}, config="tmp_unit_cfg")
+                self.assertEqual(bad_key.exception.status, 400)
+                after_bad = json.loads(cfg_path.read_text(encoding="utf-8"))
+                self.assertNotIn("MaxStage", after_bad["Episode"]["Episode"])
+
+                # Invalid int / bool rejected
+                for bad_update in (
+                    {"Episode.Episode.MaxStages": "not-an-int"},
+                    {"Episode.Episode.MaxStages": True},
+                    {"Alas.Emulator.AdbRestart": "maybe"},
+                    {},
+                ):
+                    with self.assertRaises(LocalApiError) as bad_val:
+                        self.client.update_config(bad_update, config="tmp_unit_cfg")
+                    self.assertEqual(bad_val.exception.status, 400)
+
+                # String fields coerce int cleanly; bool accepts "yes"
+                coerced = self.client.update_config(
+                    {"Alas.Emulator.Serial": 12345, "Alas.Emulator.AdbRestart": "yes"},
+                    config="tmp_unit_cfg",
+                )
+                self.assertEqual(coerced["updated"]["Alas.Emulator.Serial"], "12345")
+                self.assertIs(coerced["updated"]["Alas.Emulator.AdbRestart"], True)
+
+                # Non-object JSON body rejected with 400
+                bad_body_req = urllib.request.Request(
+                    f"{self.server.url}/api/v1/config",
+                    data=b"[1, 2, 3]",
+                    headers={
+                        "Authorization": f"Bearer {self.token}",
+                        "Content-Type": "application/json",
+                    },
+                    method="PATCH",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as non_obj:
+                    self.opener.open(bad_body_req)
+                self.assertEqual(non_obj.exception.code, 400)
+
+    def test_run_validates_updates_before_stopping_and_handles_stop_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "tmp_run_cfg.json"
+            sample = json.loads((ROOT / "config" / "template.json").read_text(encoding="utf-8"))
+            cfg_path.write_text(json.dumps(sample), encoding="utf-8")
+
+            self.fake_mgr.start("Episode")
+            with (
+                patch("module.local_api.server._list_instances", return_value=["tmp_run_cfg"]),
+                patch("module.local_api.server.filepath_config", return_value=str(cfg_path)),
+                patch.object(ProcessManager, "get_manager", return_value=self.fake_mgr),
+                patch.dict(ProcessManager._processes, {"tmp_run_cfg": self.fake_mgr}, clear=True),
+            ):
+                # Invalid updates must fail 400 WITHOUT stopping the running task
+                with self.assertRaises(LocalApiError) as bad_upd:
+                    self.client.run_task(
+                        "Arena",
+                        config="tmp_run_cfg",
+                        replace_running=True,
+                        updates={"NoSuchTask.NoGroup.NoArg": 1},
+                    )
+                self.assertEqual(bad_upd.exception.status, 400)
+                self.assertTrue(self.fake_mgr.alive)
+                self.assertEqual(self.fake_mgr.stop_calls, 0)
+
+                # Valid updates stop previous, persist config, and start new task
+                res = self.client.run_task(
+                    "Arena",
+                    config="tmp_run_cfg",
+                    replace_running=True,
+                    updates={"Episode.Episode.Mode": "Side"},
+                )
+                self.assertTrue(res["started"])
+                self.assertTrue(res["stopped_previous"])
+                self.assertEqual(res["updated"], {"Episode.Episode.Mode": "Side"})
+                self.assertEqual(self.fake_mgr.current_func, "Arena")
+
+        # Stuck process that stays alive past stop timeout -> 409 instead of false started=True
+        class _StuckManager(_FakeManager):
+            def stop(self) -> None:
+                self.stop_calls += 1
+
+        stuck = _StuckManager("e7_global")
+        stuck.start("Episode")
+        ticks = iter([0.0, 6.0, 7.0])
+        with (
+            patch.object(ProcessManager, "get_manager", return_value=stuck),
+            patch.dict(ProcessManager._processes, {"e7_global": stuck}, clear=True),
+            patch("module.local_api.server.time.monotonic", side_effect=lambda: next(ticks, 10.0)),
+        ):
+            with self.assertRaises(LocalApiError) as timeout_err:
+                self.client.run_task("Arena", config="e7_global", replace_running=True)
+            self.assertEqual(timeout_err.exception.status, 409)
+            self.assertEqual(stuck.started_funcs, ["Episode"])
+
+    def test_stop_all_and_logs_parameter_validation(self) -> None:
+        mgr_a = _FakeManager("cfg_a")
+        mgr_b = _FakeManager("cfg_b")
+        mgr_a.start("Episode")
+        mgr_b.start("Arena")
+        with patch.dict(ProcessManager._processes, {"cfg_a": mgr_a, "cfg_b": mgr_b}, clear=True):
+            res = self.client.stop(stop_all=True)
+            self.assertTrue(res["all"])
+            self.assertEqual(sorted(res["stopped"]), ["cfg_a", "cfg_b"])
+            self.assertFalse(mgr_a.alive)
+            self.assertFalse(mgr_b.alive)
+
+        bad_lines_req = urllib.request.Request(
+            f"{self.server.url}/api/v1/logs?config=e7_global&lines=abc",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as bad_lines:
+            self.opener.open(bad_lines_req)
+        self.assertEqual(bad_lines.exception.code, 400)
+
+        clamped = self.client.logs(config="e7_global", lines=9999)
+        self.assertLessEqual(len(clamped["lines"]), 500)
+
     def test_cli_parse_and_commands(self) -> None:
-        parsed = parse_kv_pairs(["Episode.Episode.Mode=Side", "Episode.Episode.MaxStages=0", "Flag.A.B=true"])
+        parsed = parse_kv_pairs(
+            [
+                "Episode.Episode.Mode=Side",
+                "Episode.Episode.MaxStages=0",
+                "Flag.A.B=true",
+                "Edge.Int.Neg=-5",
+                "Edge.Float.Val=1.5",
+                "Edge.Str.LeadingZero=007",
+                "Edge.Str.DoubleDash=--1",
+                "Edge.Str.NaN=nan",
+                "Edge.Str.Inf=inf",
+            ]
+        )
         self.assertEqual(
             parsed,
-            {"Episode.Episode.Mode": "Side", "Episode.Episode.MaxStages": 0, "Flag.A.B": True},
+            {
+                "Episode.Episode.Mode": "Side",
+                "Episode.Episode.MaxStages": 0,
+                "Flag.A.B": True,
+                "Edge.Int.Neg": -5,
+                "Edge.Float.Val": 1.5,
+                "Edge.Str.LeadingZero": "007",
+                "Edge.Str.DoubleDash": "--1",
+                "Edge.Str.NaN": "nan",
+                "Edge.Str.Inf": "inf",
+            },
         )
         with (
             patch.object(ProcessManager, "get_manager", return_value=self.fake_mgr),

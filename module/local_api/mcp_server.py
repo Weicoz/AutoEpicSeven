@@ -1,7 +1,7 @@
 """Zero-dependency stdio MCP server exposing AutoEpicSeven's full control surface.
 
 Uses Python standard library only (no `mcp` SDK required, zero conflict with
-AutoEpicSeven's pinned starlette==0.14.2) and exposes 6 coarse-grained,
+AutoEpicSeven's pinned starlette==0.14.2) and exposes 7 coarse-grained,
 data-driven tools backed by the in-process local control API.
 """
 
@@ -255,7 +255,7 @@ class StdioMcpServer:
                     "error": {"code": -32601, "message": f"Method not found: {method}"},
                 }
             return {"jsonrpc": "2.0", "id": msg_id, "result": result}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             return {
                 "jsonrpc": "2.0",
                 "id": msg_id,
