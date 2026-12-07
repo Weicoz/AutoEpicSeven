@@ -1,0 +1,26 @@
+name: Sync Upstream Master
+
+on:
+  schedule:
+    # Daily at 09:00 UTC+8 (01:00 UTC)
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-master:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync master from Rea1-ms/AutoEpicSeven
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Fast-forward master from upstream
+        run: |
+          git remote add upstream https://github.com/Rea1-ms/AutoEpicSeven.git
+          git fetch upstream master
+          git merge --ff-only upstream/master
+          git push origin master

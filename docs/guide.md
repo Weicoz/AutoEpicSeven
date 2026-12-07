@@ -1,0 +1,57 @@
+# AutoEpicSeven 使用与二次开发指南
+
+## 1. 启动 WebUI 与本机控制面
+
+```powershell
+Set-Location C:\Users\weico\File\git\AutoEpicSeven
+.\.venv\Scripts\python.exe gui.py --host 127.0.0.1 --port 22669
+```
+
+- WebUI 地址：`http://127.0.0.1:22669`（开启远程控制后同时显示公网访问 URL）
+- 本机控制 API：`http://127.0.0.1:22670`（仅本机回环，Bearer Token 存于 `config/backup/local_api.token`）
+
+## 2. CLI（`aesctl.py`）常用命令
+
+```powershell
+$py = 'C:\Users\weico\File\git\AutoEpicSeven\.venv\Scripts\python.exe'
+& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py status
+& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py tasks --group Tool --schema
+& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py config get --task Episode
+& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py config set Episode.Episode.Mode=Side Episode.Episode.MaxStages=0
+& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py run Episode --replace
+& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py stop
+& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py logs --lines 50
+& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py upstream
+```
+
+## 3. MCP 接入（`aes_mcp.py`）
+
+零第三方依赖，直接作为 stdio MCP Server 启动：
+
+```text
+command: C:\Users\weico\File\git\AutoEpicSeven\.venv\Scripts\python.exe
+args:    ["C:\\Users\\weico\\File\\git\\AutoEpicSeven\\aes_mcp.py"]
+```
+
+提供 7 个数据驱动工具：`aes_status`、`aes_list_tasks`、`aes_config`、`aes_run_task`、`aes_stop`、`aes_logs`、`aes_upstream`。
+
+## 4. 检查与同步上游更新（含新特殊活动脚本）
+
+```powershell
+# 只读检查上游是否有新提交或新活动脚本（高亮 tasks/activity/ 与 calendar.md）
+.\.venv\Scripts\python.exe scripts\sync_upstream.py check
+
+# 安全同步：自动 rebase upstream/master（遇冲突立即 abort 保护现场）→ 跑单测 → 推送 origin
+.\.venv\Scripts\python.exe scripts\sync_upstream.py sync --push
+```
+
+## 5. 自写新功能与测试
+
+1. 业务代码放独立目录 `tasks/<your_feature>/`；
+2. 配置声明写 `module/config/argument/task.yaml`、`argument.yaml` 与 `i18n/zh-CN.json`，运行 `.\.venv\Scripts\python.exe -m module.config.config_updater` 同步生成文件；
+3. 在 `aes.py` 的 `AutoEpicSeven` 类增加对应小写下划线方法（API/CLI/MCP 自动发现，无需改控制面代码）；
+4. 运行回归测试：
+   ```powershell
+   .\.venv\Scripts\python.exe -m unittest tests.webui.test_local_api
+   .\.venv\Scripts\python.exe -m unittest tests.combat.test_story_push tests.combat.test_episode
+   ```

@@ -612,6 +612,11 @@ class LocalApiServer:
                     elif method == "GET" and path == "/api/v1/logs":
                         lines_q = int(qs.get("lines", ["50"])[0])
                         self._send_json(HTTPStatus.OK, get_logs_data(cfg_q, lines_q))
+                    elif method == "GET" and path == "/api/v1/upstream":
+                        fetch_q = (qs.get("fetch", ["1"])[0] or "1").lower() not in ("0", "false", "no")
+                        from scripts.sync_upstream import check_upstream
+
+                        self._send_json(HTTPStatus.OK, check_upstream(fetch=fetch_q))
                     elif method == "PATCH" and path == "/api/v1/config":
                         body = self._read_json_body()
                         result = update_config_data(body.get("config") or cfg_q, body.get("updates"))

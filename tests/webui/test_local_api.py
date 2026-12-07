@@ -225,7 +225,7 @@ class LocalApiTests(unittest.TestCase):
             self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4, 5, 6, 7])
             self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-03-26")
             self.assertEqual(len(replies[2]["result"]["tools"]), len(TOOLS))
-            self.assertEqual(len(TOOLS), 6)
+            self.assertEqual(len(TOOLS), 7)
 
             st_payload = json.loads(replies[3]["result"]["content"][0]["text"])
             self.assertEqual(st_payload["state"], "idle")
@@ -253,7 +253,14 @@ class LocalApiTests(unittest.TestCase):
         )
         reply = json.loads(proc.stdout.strip())
         self.assertEqual(reply["id"], 1)
-        self.assertEqual(len(reply["result"]["tools"]), 6)
+        self.assertEqual(len(reply["result"]["tools"]), 7)
+
+    def test_upstream_check_endpoint(self) -> None:
+        res = self.client.upstream(fetch=False)
+        self.assertEqual(res["upstream_ref"], "upstream/master")
+        self.assertIn("has_updates", res)
+        self.assertIn("activity_script_updates", res)
+        self.assertIn("conflict_risk", res)
 
 
 if __name__ == "__main__":

@@ -144,6 +144,24 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "aes_upstream",
+        "description": (
+            "Check upstream Rea1-ms/AutoEpicSeven for new commits, special/limited activity scripts, "
+            "calendar updates, and overlap/conflict risk against local-dev."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fetch": {
+                    "type": "boolean",
+                    "description": "Whether to run git fetch upstream master first (default true).",
+                    "default": True,
+                }
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -189,6 +207,8 @@ class StdioMcpServer:
                 config=args.get("config"),
                 lines=int(args.get("lines", 50)),
             )
+        elif name == "aes_upstream":
+            data = self.client.upstream(fetch=bool(args.get("fetch", True)))
         else:
             raise ValueError(f"Unknown tool: {name}")
         return {

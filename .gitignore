@@ -38,6 +38,8 @@ docs/
 !/docs/
 /docs/*
 !/docs/dependencies.md
+!/docs/project.md
+!/docs/guide.md
 conversation-*
 .claude/
 dev_tools/goc

@@ -155,3 +155,6 @@ class LocalApiClient:
 
     def logs(self, config: str | None = None, lines: int = 50) -> dict[str, Any]:
         return self.request("GET", "/api/v1/logs", params={"config": config, "lines": lines})
+
+    def upstream(self, fetch: bool = True) -> dict[str, Any]:
+        return self.request("GET", "/api/v1/upstream", params={"fetch": "1" if fetch else "0"})

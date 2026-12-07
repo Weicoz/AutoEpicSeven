@@ -83,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_logs = sub.add_parser("logs", help="Show recent log lines and error/timeout artifacts")
     p_logs.add_argument("--lines", "-n", type=int, default=50, help="Number of tail lines (default 50)")
 
+    p_up = sub.add_parser("upstream", help="Check upstream repo for new updates and activity scripts")
+    p_up.add_argument("--no-fetch", action="store_true", help="Inspect local git refs without fetching")
+
     return parser
 
 
@@ -114,6 +117,8 @@ def main(argv: list[str] | None = None, client: LocalApiClient | None = None) ->
             result = api.stop(config=args.config, stop_all=args.stop_all)
         elif args.command == "logs":
             result = api.logs(config=args.config, lines=args.lines)
+        elif args.command == "upstream":
+            result = api.upstream(fetch=not args.no_fetch)
         else:
             parser.error(f"Unknown command: {args.command}")
             return 2
