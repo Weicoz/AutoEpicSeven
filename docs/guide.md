@@ -5,7 +5,7 @@
 ## 1. 启动 WebUI 与本机控制面
 
 ```powershell
-Set-Location C:\Users\weico\File\git\AutoEpicSeven
+Set-Location <repo-root>
 .\.venv\Scripts\python.exe gui.py --host 127.0.0.1 --port 22669
 ```
 
@@ -20,15 +20,15 @@ Set-Location C:\Users\weico\File\git\AutoEpicSeven
 ## 2. CLI（`aesctl.py`）常用命令
 
 ```powershell
-$py = 'C:\Users\weico\File\git\AutoEpicSeven\.venv\Scripts\python.exe'
-& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py status
-& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py tasks --group Tool --schema
-& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py config get --task Episode
-& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py config set Episode.Episode.Mode=Side Episode.Episode.MaxStages=0
-& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py run Episode --replace
-& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py stop
-& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py logs --lines 50
-& $py C:\Users\weico\File\git\AutoEpicSeven\aesctl.py upstream
+$py = '.\.venv\Scripts\python.exe'
+& $py .\aesctl.py status
+& $py .\aesctl.py tasks --group Tool --schema
+& $py .\aesctl.py config get --task Episode
+& $py .\aesctl.py config set Episode.Episode.Mode=Side Episode.Episode.MaxStages=0
+& $py .\aesctl.py run Episode --replace
+& $py .\aesctl.py stop
+& $py .\aesctl.py logs --lines 50
+& $py .\aesctl.py upstream
 ```
 
 ## 3. MCP 接入（`aes_mcp.py`）
@@ -36,8 +36,8 @@ $py = 'C:\Users\weico\File\git\AutoEpicSeven\.venv\Scripts\python.exe'
 零第三方依赖，直接作为 stdio MCP Server 启动：
 
 ```text
-command: C:\Users\weico\File\git\AutoEpicSeven\.venv\Scripts\python.exe
-args:    ["C:\\Users\\weico\\File\\git\\AutoEpicSeven\\aes_mcp.py"]
+command: <repo-root>\.venv\Scripts\python.exe
+args:    ["<repo-root>\\aes_mcp.py"]
 ```
 
 提供 7 个数据驱动工具：`aes_status`、`aes_list_tasks`、`aes_config`、`aes_run_task`、`aes_stop`、`aes_logs`、`aes_upstream`。

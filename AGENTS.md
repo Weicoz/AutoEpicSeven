@@ -1,6 +1,6 @@
 # AutoEpicSeven-plus（个人开发与运行仓）项目规则
 
-本仓库位于 `C:\Users\weico\File\git\AutoEpicSeven`，是 `Rea1-ms/AutoEpicSeven` 的个人增强 Fork（`AutoEpicSeven-plus`）与唯一运行/开发目录：
+本仓库（`<repo-root>`）是 `Rea1-ms/AutoEpicSeven` 的个人增强 Fork（`AutoEpicSeven-plus`）与唯一运行/开发目录：
 - `origin`：`https://github.com/Weicoz/AutoEpicSeven-plus.git`（个人仓；稳定增强主干 `plus`，日常开发分支 `local-dev`，`master` 干净镜像 `upstream/master`）
 - `upstream`：`https://github.com/Rea1-ms/AutoEpicSeven.git`（官方上游 `master`）
 

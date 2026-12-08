@@ -6,7 +6,7 @@
 
 ## 关键决定
 
-- **仓位与分支**：仓库位于 `C:\Users\weico\File\git\AutoEpicSeven`；`origin` 指向 `Weicoz/AutoEpicSeven-plus`，`upstream` 指向 `Rea1-ms/AutoEpicSeven`；`master` 干净追踪 `upstream/master`，`plus` 为增强发布主干，`local-dev` 为日常开发分支，版本号遵循 `<上游版本>-plus.<N>`（当前 `v0.0.1-plus.1`）。
+- **仓位与分支**：仓库位于 `<repo-root>`；`origin` 指向 `Weicoz/AutoEpicSeven-plus`，`upstream` 指向 `Rea1-ms/AutoEpicSeven`；`master` 干净追踪 `upstream/master`，`plus` 为增强发布主干，`local-dev` 为日常开发分支，版本号遵循 `<上游版本>-plus.<N>`（当前 `v0.0.1-plus.1`）。
 - **防覆盖 + 防漏更**：关闭 `config/deploy.yaml` 的 `AutoUpdate: false`；通过 GitHub Actions（`.github/workflows/sync-upstream-master.yml`）每日同步上游 `master`，并经 `scripts/sync_upstream.py` 一键检查新活动脚本与安全 rebase。
 - **AI 控制面**：采用「WebUI 同进程隔离端口 `127.0.0.1:22670` + 零依赖 `aesctl.py` / `aes_mcp.py`」架构，零新增第三方依赖，与 WebUI 共享 `ProcessManager` 互斥锁，不暴露至公网穿透端口 `22669`。
 
