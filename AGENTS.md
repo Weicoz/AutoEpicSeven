@@ -1,7 +1,7 @@
-# AutoEpicSeven（个人开发与运行仓）项目规则
+# AutoEpicSeven-plus（个人开发与运行仓）项目规则
 
-本仓库位于 `C:\Users\weico\File\git\AutoEpicSeven`，是 `Rea1-ms/AutoEpicSeven` 的个人 Fork 与唯一运行/开发目录：
-- `origin`：`https://github.com/Weicoz/AutoEpicSeven.git`（个人仓，主开发分支 `local-dev`）
+本仓库位于 `C:\Users\weico\File\git\AutoEpicSeven`，是 `Rea1-ms/AutoEpicSeven` 的个人增强 Fork（`AutoEpicSeven-plus`）与唯一运行/开发目录：
+- `origin`：`https://github.com/Weicoz/AutoEpicSeven-plus.git`（个人仓；稳定增强主干 `plus`，日常开发分支 `local-dev`，`master` 干净镜像 `upstream/master`）
 - `upstream`：`https://github.com/Rea1-ms/AutoEpicSeven.git`（官方上游 `master`）
 
 ## 核心约束
@@ -15,7 +15,7 @@
      检查上游是否新增了特殊活动/限时活动脚本（`tasks/activity/`、`tasks/activity/calendar.md`）。
    - 上游有更新时执行 `.\.venv\Scripts\python.exe scripts\sync_upstream.py sync --push`（遇冲突会自动 `rebase --abort` 保护工作区，由 Agent 人工解决冲突并重跑测试后推送）。
 2. **最小侵入上游文件**：
-   - 新增自研功能放独立目录（如 `tasks/<custom>/`、`module/local_api/`、`scripts/`），尽量少改上游公共文件，保持 `local-dev` 可干净 `rebase upstream/master`。
+   - 新增自研功能放独立目录（如 `tasks/<custom>/`、`module/local_api/`、`scripts/`），尽量少改上游公共文件，保持 `plus` / `local-dev` 可干净 `rebase upstream/master`。
    - 严禁破坏 `pyproject.toml` / `uv.lock` 中锁定的 `starlette==0.14.2`。
 3. **凭据与 `.gitignore` 安全红线**：
    - `config/deploy.yaml`（含 `Webui.Password` 与 `SSHUser`）、`config/backup/local_api.token`、`config/e7_global.json` **严禁入库**。
@@ -31,9 +31,9 @@
 
 - 状态：已确认
 - 适配器：自建（`scripts/verify.py`，零新增依赖，输出标准结论行与 `stamp.mjs` 戳记）
-- 秒级检查：`.\.venv\Scripts\ty.exe check module/local_api scripts/sync_upstream.py scripts/verify.py aesctl.py aes_mcp.py`、`.\.venv\Scripts\ruff.exe check module/local_api scripts/sync_upstream.py scripts/verify.py aesctl.py aes_mcp.py tests/webui/test_local_api.py tests/webui/test_sync_upstream.py`
+- 秒级检查：`.\.venv\Scripts\ty.exe check module/local_api scripts/sync_upstream.py scripts/verify.py scripts/verify_invariants.py aesctl.py aes_mcp.py`、`.\.venv\Scripts\ruff.exe check module/local_api scripts/sync_upstream.py scripts/verify.py scripts/verify_invariants.py aesctl.py aes_mcp.py tests/webui/test_local_api.py tests/webui/test_sync_upstream.py tests/test_local_properties.py`
 - 快检：`.\.venv\Scripts\python.exe scripts\verify.py --tier quick`
-- 全检：`.\.venv\Scripts\python.exe scripts\verify.py --tier full --base upstream/master`（加 `--all-offline` 跑上游全量离线套件；加 `--live` 探测运行中 `127.0.0.1:22670` 控制面与 MCP）；阶段门与合并前各跑一次
+- 全检：`.\.venv\Scripts\python.exe scripts\verify.py --tier full`（或带 `--base <ref>` 做反自评比对；加 `--all-offline` 跑上游全量离线套件；加 `--live` 探测运行中 `127.0.0.1:22670` 控制面与 MCP）；阶段门与合并前各跑一次
 - 门禁项：敏感文件未入库、`config/deploy.yaml` `AutoUpdate: false`、`ty`/`ruff` 零告警、控制面与本地定制业务回归单测（均已并入全检命令）
 - 目标环境：本机运行中 WebUI（`127.0.0.1:22669`）+ 本机控制面（`127.0.0.1:22670`）+ 安卓模拟器；需要用户的步骤：启动模拟器并保持 `gui.py` 运行
 - 高风险目录：`module/local_api/`、`module/webui/`、`scripts/`、`config/`、`tasks/dungeon/`

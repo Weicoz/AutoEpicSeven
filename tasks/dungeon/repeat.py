@@ -107,7 +107,7 @@ def calculate_server_repeat_leif_count(
     maximum: int = SERVER_REPEAT_LEIF_MAX,
 ) -> int:
     """Convert owned stamina into whole server-repeat Leif units."""
-    return min(max(int(stamina), 0) // SERVER_REPEAT_LEIF_STAMINA, maximum)
+    return min(max(int(stamina), 0) // SERVER_REPEAT_LEIF_STAMINA, max(int(maximum), 0))
 
 
 def calculate_server_repeat_stamina_budget(
@@ -130,6 +130,8 @@ def plan_server_repeat_counter_action(
     step: int = 1,
 ) -> str:
     """Choose the counter route requiring the fewest clicks."""
+    if step <= 0:
+        raise ValueError(f"step must be positive, got {step}")
     costs = {
         "adjust": abs(target - current) // step,
         "minimum": 1 + (target - step) // step,

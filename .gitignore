@@ -40,6 +40,7 @@ docs/
 !/docs/dependencies.md
 !/docs/project.md
 !/docs/guide.md
+!/docs/invariants_audit.md
 conversation-*
 .claude/
 dev_tools/goc

@@ -290,6 +290,8 @@ class NemuIpcImpl:
 
         # logger.info(f'NemuIpc disconnected: {self.connect_id}')
         self.connect_id = 0
+        self.width = 0
+        self.height = 0
 
     def reconnect(self):
         self.disconnect()
@@ -364,21 +366,26 @@ class NemuIpcImpl:
     def _screenshot(self):
         if self.connect_id == 0:
             self.connect(on_thread=False)
-        self.get_resolution(on_thread=False)
+        if self.width <= 0 or self.height <= 0:
+            self.get_resolution(on_thread=False)
 
-        width_ptr = ctypes.pointer(ctypes.c_int(self.width))
-        height_ptr = ctypes.pointer(ctypes.c_int(self.height))
-        length = self.width * self.height * 4
-        pixels_pointer = ctypes.pointer((ctypes.c_ubyte * length)())
+        for attempt in range(2):
+            width, height = self.width, self.height
+            width_ptr = ctypes.pointer(ctypes.c_int(width))
+            height_ptr = ctypes.pointer(ctypes.c_int(height))
+            image = np.empty((height, width, 4), dtype=np.uint8)
+            length = image.nbytes
+            pixels_pointer = image.ctypes.data_as(ctypes.POINTER(ctypes.c_ubyte))
 
-        ret = self.lib.nemu_capture_display(
-            self.connect_id, self.display_id, length, width_ptr, height_ptr, pixels_pointer,
-        )
-        if ret > 0:
+            ret = self.lib.nemu_capture_display(
+                self.connect_id, self.display_id, length, width_ptr, height_ptr, pixels_pointer,
+            )
+            if ret == 0 and width_ptr.contents.value == width and height_ptr.contents.value == height:
+                return image
+            if attempt == 0:
+                self.get_resolution(on_thread=False)
+                continue
             raise NemuIpcError('nemu_capture_display failed during screenshot()')
-
-        # Return pixels_pointer instead of image to avoid passing image through jobs
-        return pixels_pointer
 
     @retry
     def screenshot(self, timeout=0.5):
@@ -394,11 +401,7 @@ class NemuIpcImpl:
         if self.connect_id == 0:
             self.connect()
 
-        pixels_pointer = self.run_func(self._screenshot, timeout=timeout)
-
-        # image = np.ctypeslib.as_array(pixels_pointer, shape=(self.height, self.width, 4))
-        image = np.ctypeslib.as_array(pixels_pointer.contents).reshape((self.height, self.width, 4))
-        return image
+        return self.run_func(self._screenshot, timeout=timeout)
 
     def convert_xy(self, x, y):
         """

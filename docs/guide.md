@@ -1,4 +1,6 @@
-# AutoEpicSeven 使用与二次开发指南
+# AutoEpicSeven-plus 使用与二次开发指南
+
+仓库：`https://github.com/Weicoz/AutoEpicSeven-plus.git`（上游：`Rea1-ms/AutoEpicSeven`；分支：`master` 镜像上游、`plus` 增强发布主干、`local-dev` 日常开发）。
 
 ## 1. 启动 WebUI 与本机控制面
 
@@ -57,9 +59,13 @@ args:    ["C:\\Users\\weico\\File\\git\\AutoEpicSeven\\aes_mcp.py"]
 3. 在 `aes.py` 的 `AutoEpicSeven` 类增加对应小写下划线方法（API/CLI/MCP 自动发现，无需改控制面代码）；
 4. 运行统一验证（遵循 `AGENTS.md` 中的 `weicoz-verify` 验证约定）：
    ```powershell
-   # 快检（敏感文件 + AutoUpdate + ty + ruff + 控制面与上游同步单测）
+   # 快检（敏感文件 + AutoUpdate + ty + ruff + 控制面/同步/属性单测 + 18 项严格不变量验证）
    .\.venv\Scripts\python.exe scripts\verify.py --tier quick
 
-   # 全检（含支线/主线/手册回归；可加 --live 探测运行中控制面，加 --all-offline 跑上游全量离线套件）
-   .\.venv\Scripts\python.exe scripts\verify.py --tier full --base upstream/master
+   # 全检（含支线/主线/手册/讨伐托管回归；可加 --live 探测运行中控制面，加 --all-offline 跑上游全量离线套件）
+   .\.venv\Scripts\python.exe scripts\verify.py --tier full
+
+   # 单独运行随机属性测试与形式化不变量验证
+   .\.venv\Scripts\python.exe -m unittest tests.test_local_properties
+   .\.venv\Scripts\python.exe scripts\verify_invariants.py --strict
    ```
