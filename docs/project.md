@@ -23,6 +23,10 @@
    - 关键路径提速：`LocalApiClient` 切换 `http.client` HTTP/1.1 Keep-Alive + Token mtime 缓存，`server.py` 增加元数据 mtime 缓存与反向块读日志，`sync_upstream.py` 并发执行只读 git 命令，`nemu_ipc.py` 缓存分辨率并改用 `np.empty` 零初始化截屏缓冲（核心路径提速 1.7x–15.6x）；
    - 自研扩展代码去重瘦身：合并公共层并改为表驱动声明式分发，整体自研扩展代码精简 >30% 且 0 行为破坏；
    - 属性测试与不变量闭环：新增纯标准库随机属性测试与反例缩减器 [tests/test_local_properties.py](../tests/test_local_properties.py)，新增形式化不变量证明报告 [docs/invariants_audit.md](invariants_audit.md) 与可执行校验脚本 [scripts/verify_invariants.py](../scripts/verify_invariants.py)（发现并全部修复 8 项真实反例，`--strict` 18/18 通过）。
+9. 月塔国际服闭环修复、月塔独立配置接入控制面与支线/剧情推进 P2-P3 优化：
+   - 月塔入口与休赛快退：`AUTOMATON_TOWER_ENTRY` 搜索区扩宽至赛季卡片区全宽 `(280, 160, 1260, 260)` 并按匹配偏移动态点击（自动钳制屏内坐标）；当前屏未命中时支持最多 2 次横滑找卡，滑到底无变化或连续 3 帧稳定未发现入口即记录 `Automaton Tower: not in current season rotation`（`exit_reason="not_in_rotation"`）并快速退出返回大厅；`tasks/automaton_tower/entry.py` 解除 `server.lang == "cn"` 硬限制，按语言实际资源动态启用 `TOWER_STAGE_CONFIRM`。
+   - 月塔独立配置接入控制面：新增 `GET/POST /api/v1/automaton-tower/settings` 端点（复用 Bearer 鉴权、本机 Host 防护与 `safe_component` 校验），经 `ProfileStore` 安全读写 `stamina`、`active_profile`、`debug_enabled` 并列出 `profiles`；同步新增 `aesctl.py tower-config get/set` 与第 8 个 MCP 工具 `aes_tower_config`。
+   - 支线/剧情推进 P2-P3 优化：`side_story_push.py` 备战体力读取严格凑齐 3 帧一致前 `continue` 防抖；`story_skip.py` 将 `EPISODE_STORY_SKIP_CONFIRM` 与 `COMBAT_RESULT_CLEAR` 点击间隔优化至 `1.0s`，并在 `story_intro_visible` 连续停留超 `3s` 无跳过键时允许补点 1 次。
 
 ## 相关文档
 

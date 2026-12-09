@@ -25,6 +25,8 @@ $py = '.\.venv\Scripts\python.exe'
 & $py .\aesctl.py tasks --group Tool --schema
 & $py .\aesctl.py config get --task Episode
 & $py .\aesctl.py config set Episode.Episode.Mode=Side Episode.Episode.MaxStages=0
+& $py .\aesctl.py tower-config get
+& $py .\aesctl.py tower-config set --stamina-enabled true --reserve-leaves 30 --debug-enabled false
 & $py .\aesctl.py run Episode --replace
 & $py .\aesctl.py stop
 & $py .\aesctl.py logs --lines 50
@@ -40,7 +42,7 @@ command: <repo-root>\.venv\Scripts\python.exe
 args:    ["<repo-root>\\aes_mcp.py"]
 ```
 
-提供 7 个数据驱动工具：`aes_status`、`aes_list_tasks`、`aes_config`、`aes_run_task`、`aes_stop`、`aes_logs`、`aes_upstream`。
+提供 8 个数据驱动工具：`aes_status`、`aes_list_tasks`、`aes_config`、`aes_run_task`、`aes_stop`、`aes_logs`、`aes_upstream`、`aes_tower_config`。
 
 ## 4. 检查与同步上游更新（含新特殊活动脚本）
 

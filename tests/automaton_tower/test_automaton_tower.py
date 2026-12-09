@@ -503,6 +503,167 @@ class AutomatonTowerCaptureTests(unittest.TestCase):
                 self.assertTrue(580 <= area[0] < area[2] <= 710)
                 self.assertTrue(680 <= area[1] < area[3] <= 720)
 
+    def _season_without_tower(self, fill: int = 30):
+        image = fixture_image(MANIFEST, "2026-11-15_14-43-06-134378").copy()
+        image[176:680, 640:924] = fill
+        return image
+
+    def _season_with_shifted_tower(self, dx: int):
+        base = fixture_image(MANIFEST, "2026-11-15_14-43-06-134378")
+        shifted = self._season_without_tower(fill=30)
+        card = base[176:680, 640:924]
+        src_x1, src_x2 = 0, card.shape[1]
+        dst_x1 = 640 + dx
+        dst_x2 = 924 + dx
+        if dst_x1 < 0:
+            src_x1 -= dst_x1
+            dst_x1 = 0
+        if dst_x2 > 1280:
+            src_x2 -= dst_x2 - 1280
+            dst_x2 = 1280
+        shifted[176:680, dst_x1:dst_x2] = card[:, src_x1:src_x2]
+        return shifted
+
+    def test_off_season_fast_exits_without_waiting_full_timeout(self):
+        off_season = self._season_without_tower(fill=35)
+        with ControlledClock() as clock:
+            replay = TowerReplay([capture(None) for _ in range(6)], clock)
+            replay.screenshot = lambda: (
+                super(TowerReplay, replay).screenshot(),
+                setattr(replay, "image", off_season.copy()),
+            )[-1]
+            replay.image = off_season.copy()
+            started = clock.now
+            with self.assertLogs("alas", level="INFO") as logs:
+                self.assertFalse(replay.task._enter_tower())
+            self.assertEqual(replay.task.exit_reason, "not_in_rotation")
+            self.assertLess(clock.now - started, 10.0)
+            self.assertEqual(replay.actions, [(2, "swipe")])
+            self.assertTrue(
+                any("Automaton Tower: not in current season rotation" in line for line in logs.output),
+                logs.output,
+            )
+
+        # Full run() returns False and leaves season page back to main
+        with ControlledClock() as clock:
+            replay = TowerReplay([capture(None) for _ in range(6)], clock)
+            replay.screenshot = lambda: (
+                super(TowerReplay, replay).screenshot(),
+                setattr(replay, "image", off_season.copy()),
+            )[-1]
+            replay.image = off_season.copy()
+            replay.task.config.config_name = "offline"
+            with (
+                patch("tasks.automaton_tower.automaton_tower.ProfileStore") as store,
+                patch.object(replay.task, "_return_to_main", return_value=True) as leave,
+            ):
+                store.return_value.active.return_value = None
+                store.return_value.debug_enabled.return_value = False
+                self.assertFalse(replay.task.run())
+            self.assertEqual(replay.task.exit_reason, "not_in_rotation")
+            leave.assert_called_once_with()
+
+    def test_tower_entry_matches_shifted_left_right_and_edge_cards(self):
+        for dx in (-280, 280, 400):
+            shifted = self._season_with_shifted_tower(dx)
+            with self.subTest(dx=dx), ControlledClock() as clock:
+                replay = TowerReplay([capture(None), capture(TOWER)], clock)
+                replay.image = shifted
+                self.assertTrue(replay.task._enter_tower())
+                self.assertEqual(replay.actions, [(0, "AUTOMATON_TOWER_ENTRY")])
+                _, _, (x1, y1, x2, y2) = replay.click_areas[0]
+                self.assertTrue(0 <= x1 < x2 <= 1280, (dx, (x1, y1, x2, y2)))
+                self.assertTrue(0 <= y1 < y2 <= 720, (dx, (x1, y1, x2, y2)))
+                expected_center = (max(0, 640 + dx) + min(1280, 924 + dx)) // 2
+                actual_center = (x1 + x2) // 2
+                self.assertAlmostEqual(actual_center, expected_center, delta=15)
+
+    def test_tower_entry_swipe_discovery_and_bounded_swipe_stop(self):
+        off_a = self._season_without_tower(fill=30)
+        off_b = self._season_without_tower(fill=160)
+        off_c = self._season_without_tower(fill=230)
+        found_right = self._season_with_shifted_tower(260)
+        tower_img = fixture_image(MANIFEST, TOWER)
+
+        # Discovered after 1st horizontal swipe
+        seq_discover = [off_a, off_a, off_a, found_right, tower_img]
+        with ControlledClock() as clock:
+            replay = TowerReplay([capture(None) for _ in seq_discover], clock)
+            replay.image = seq_discover[0].copy()
+
+            def _next_discover():
+                super(TowerReplay, replay).screenshot()
+                replay.image = seq_discover[replay.index].copy()
+
+            replay.screenshot = _next_discover
+            self.assertTrue(replay.task._enter_tower())
+            self.assertIsNone(replay.task.exit_reason)
+            self.assertEqual(replay.actions, [(2, "swipe"), (3, "AUTOMATON_TOWER_ENTRY")])
+
+        # Scrollable strip hits end after 2nd swipe -> immediate fast exit
+        seq_end = [off_a, off_a, off_a, off_b, off_b, off_b, off_b]
+        with ControlledClock() as clock:
+            replay = TowerReplay([capture(None) for _ in seq_end], clock)
+            replay.image = seq_end[0].copy()
+
+            def _next_end():
+                super(TowerReplay, replay).screenshot()
+                replay.image = seq_end[replay.index].copy()
+
+            replay.screenshot = _next_end
+            self.assertFalse(replay.task._enter_tower())
+            self.assertEqual(replay.task.exit_reason, "not_in_rotation")
+            self.assertEqual(replay.actions, [(2, "swipe"), (5, "swipe")])
+
+        # Scrollable strip keeps changing up to max 2 swipes, then exits after 3 stable frames
+        seq_cap = [off_a, off_a, off_a, off_b, off_b, off_b, off_c, off_c, off_c]
+        with ControlledClock() as clock:
+            replay = TowerReplay([capture(None) for _ in seq_cap], clock)
+            replay.image = seq_cap[0].copy()
+
+            def _next_cap():
+                super(TowerReplay, replay).screenshot()
+                replay.image = seq_cap[replay.index].copy()
+
+            replay.screenshot = _next_cap
+            self.assertFalse(replay.task._enter_tower())
+            self.assertEqual(replay.task.exit_reason, "not_in_rotation")
+            self.assertEqual(replay.actions, [(2, "swipe"), (5, "swipe")])
+
+    def test_entry_stage_confirm_uses_generic_per_language_asset_guard(self):
+        from tasks.automaton_tower.assets.assets_automaton_tower_entry import (
+            TOWER_STAGE_CONFIRM,
+        )
+
+        cn_confirm_img = fixture_image(MANIFEST, "20261115-222002-635")
+        # Default global_cn has no TOWER_STAGE_CONFIRM asset -> safely skipped without CN fallback
+        with ControlledClock() as clock:
+            replay = TowerReplay([capture(None)], clock)
+            replay.image = cn_confirm_img.copy()
+            self.assertFalse(replay.task._has_stage_confirm_asset())
+            self.assertFalse(replay.task._is_entry_overlay())
+            self.assertFalse(replay.task._handle_tower_entry())
+            self.assertEqual(replay.actions, [])
+
+        # Once a global_cn asset is supplied, entry.py handles it automatically without lang=="cn"
+        with (
+            ControlledClock() as clock,
+            patch.dict(
+                TOWER_STAGE_CONFIRM.data_buttons,
+                {"global_cn": TOWER_STAGE_CONFIRM.data_buttons["cn"]},
+            ),
+        ):
+            TOWER_STAGE_CONFIRM.resource_release()
+            try:
+                replay = TowerReplay([capture(None)], clock)
+                replay.image = cn_confirm_img.copy()
+                self.assertTrue(replay.task._has_stage_confirm_asset())
+                self.assertTrue(replay.task._is_entry_overlay())
+                self.assertTrue(replay.task._handle_tower_entry())
+                self.assertEqual(replay.actions, [(0, "TOWER_STAGE_CONFIRM")])
+            finally:
+                TOWER_STAGE_CONFIRM.resource_release()
+
     def test_season_popup_has_positive_identity_and_real_negative_scenes(self):
         self.assertTrue(TOWER_SEASON_INFO.match_template(fixture_image(MANIFEST, "e7-tower-popup")))
         for fixture in (TOWER, FLOOR, PREPARE, PENDING, CLEAR):

@@ -9,14 +9,28 @@ from tasks.automaton_tower.assets.assets_automaton_tower_entry import (
 from tasks.base.ui import UI
 
 
+def _has_lang_asset(button) -> bool:
+    """Return True only when ``button`` defines an explicit asset for ``server.lang``."""
+    data = getattr(button, "data_buttons", None)
+    if isinstance(data, dict):
+        assets = data.get(server.lang)
+        if isinstance(assets, list):
+            return len(assets) > 0
+        return assets is not None
+    return getattr(button, server.lang, None) is not None
+
+
 class AutomatonTowerEntry(UI):
     """Keep tower overlays out of the ordinary page scan."""
+
+    def _has_stage_confirm_asset(self) -> bool:
+        return _has_lang_asset(TOWER_STAGE_CONFIRM)
 
     def _is_entry_overlay(self) -> bool:
         if server.lang not in ("cn", "global_cn"):
             return False
         return self.appear(TOWER_SEASON_INFO, interval=0) or (
-            server.lang == "cn" and self.appear(TOWER_STAGE_CONFIRM, interval=0)
+            self._has_stage_confirm_asset() and self.appear(TOWER_STAGE_CONFIRM, interval=0)
         )
 
     def _handle_tower_entry(self) -> bool:
@@ -25,10 +39,10 @@ class AutomatonTowerEntry(UI):
         if self.appear_then_click(TOWER_SEASON_INFO, interval=2):
             logger.info("Automaton Tower: close season information")
             return True
-        # Only the supplied CN dialog proves this confirmation's identity.
-        # Its body explicitly starts the currently selected stage. Never use
-        # a generic confirmation or click a stage/reset control behind it.
-        if server.lang == "cn" and self.appear_then_click(TOWER_STAGE_CONFIRM, interval=2):
+        # Only an explicit per-language dialog asset proves this confirmation's
+        # identity. Its body explicitly starts the currently selected stage.
+        # Never fall back to another language's asset or click behind it.
+        if self._has_stage_confirm_asset() and self.appear_then_click(TOWER_STAGE_CONFIRM, interval=2):
             logger.info("Automaton Tower: confirm currently selected stage")
             return True
         return False

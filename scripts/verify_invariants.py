@@ -1150,8 +1150,8 @@ def verify_i_m1(_rng: random.Random) -> str:
     if len(lines) != 2 or lines[0]["error"]["code"] != -32700 or lines[1]["id"] != 1:
         raise InvariantFailure(f"Unexpected serve() stream output: {lines!r}")
 
-    # Schema completeness: all 7 tools have additionalProperties=False
-    if len(TOOLS) != 7 or any(t["inputSchema"].get("additionalProperties") is not False for t in TOOLS):
+    # Schema completeness: all 8 tools have additionalProperties=False
+    if len(TOOLS) != 8 or any(t["inputSchema"].get("additionalProperties") is not False for t in TOOLS):
         raise InvariantFailure("TOOLS schema invariant broken")
 
     return "verified notification silence, -32602/-32700/-32601 codes, structured isError=True on all bad tool inputs"

@@ -20,6 +20,7 @@ DEFAULT_TOKEN_PATH = ROOT_DIR / "config" / "backup" / "local_api.token"
 _INT_RE = re.compile(r"^-?(?:0|[1-9]\d*)$")
 _FLOAT_RE = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+(?:[eE][+-]?\d+)?|[eE][+-]?\d+)$")
 _TOKEN_CACHE: dict[str, tuple[int, int, str]] = {}
+UNSET: Any = object()
 _RETRYABLE = (
     http.client.RemoteDisconnected, http.client.BadStatusLine, http.client.CannotSendRequest,
     ConnectionResetError, ConnectionAbortedError, BrokenPipeError,
@@ -187,6 +188,28 @@ class LocalApiClient:
 
     def update_config(self, updates: dict[str, Any], config: str | None = None) -> dict[str, Any]:
         return self.request("PATCH", "/api/v1/config", body={"config": config, "updates": updates})
+
+    def get_tower_settings(self, config: str | None = None) -> dict[str, Any]:
+        return self.request("GET", "/api/v1/automaton-tower/settings", params={"config": config})
+
+    def update_tower_settings(
+        self,
+        *,
+        config: str | None = None,
+        stamina: Any = UNSET,
+        active_profile: Any = UNSET,
+        debug_enabled: Any = UNSET,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if config is not None:
+            body["config"] = config
+        if stamina is not UNSET:
+            body["stamina"] = stamina
+        if active_profile is not UNSET:
+            body["active_profile"] = active_profile
+        if debug_enabled is not UNSET:
+            body["debug_enabled"] = debug_enabled
+        return self.request("POST", "/api/v1/automaton-tower/settings", body=body)
 
     def run_task(self, task: str, *, config: str | None = None, replace_running: bool = False, updates: dict[str, Any] | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {"config": config, "task": task, "replace_running": replace_running}

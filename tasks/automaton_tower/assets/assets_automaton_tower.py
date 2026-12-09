@@ -134,14 +134,14 @@ AUTOMATON_TOWER_ENTRY = ButtonWrapper(
     cn=Button(
         file='./assets/cn/automaton_tower/AUTOMATON_TOWER_ENTRY.png',
         area=(690, 190, 835, 230),
-        search=(670, 170, 855, 250),
+        search=(280, 160, 1260, 260),
         color=(53, 50, 50),
         button=(640, 176, 924, 680),
     ),
     global_cn=Button(
         file='./assets/global_cn/automaton_tower/AUTOMATON_TOWER_ENTRY.png',
         area=(690, 190, 835, 230),
-        search=(670, 170, 855, 250),
+        search=(280, 160, 1260, 260),
         color=(50, 48, 48),
         button=(640, 176, 924, 680),
     ),

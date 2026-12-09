@@ -9,6 +9,7 @@ result or start the next floor from the wrong page.
 from __future__ import annotations
 
 import cv2
+import numpy as np
 
 from module.base.button import ClickButton
 from module.base.timer import Timer
@@ -97,7 +98,14 @@ class AutomatonTower(AutomatonTowerEntry):
     REFILL_TIMEOUT_SECONDS = 12
     STAMINA_CANCEL_TIMEOUT_SECONDS = 5
     DEVICE_SELECT_POINT = (270, 320)
+    SEASON_CARDS_AREA = (280, 160, 1260, 680)
+    SEASON_SWIPE_START = (1080, 420)
+    SEASON_SWIPE_END = (420, 420)
+    SEASON_MAX_SWIPES = 2
+    SEASON_MISSING_STABLE_FRAMES = 3
+    SEASON_SWIPE_DIFF_THRESHOLD = 5.0
     stamina_settings = StaminaSettings()
+    exit_reason: str | None = None
 
     def _unsupported(self) -> bool:
         if server.lang in ("cn", "global_cn"):
@@ -230,6 +238,39 @@ class AutomatonTower(AutomatonTowerEntry):
         logger.warning(f"Automaton Tower: {page_name} floor OCR unavailable")
         return None
 
+    def _season_cards_strip(self):
+        image = getattr(self.device, "image", None)
+        if not hasattr(image, "shape") or len(image.shape) < 2:
+            return None
+        height, width = image.shape[:2]
+        x1, y1, x2, y2 = self.SEASON_CARDS_AREA
+        x1, y1 = max(0, x1), max(0, y1)
+        x2, y2 = min(width, x2), min(height, y2)
+        if x2 <= x1 or y2 <= y1:
+            return None
+        return image[y1:y2, x1:x2].copy()
+
+    def _season_strip_unchanged(self, before, after) -> bool:
+        if before is None or after is None or before.shape != after.shape:
+            return False
+        diff = np.abs(before.astype(np.int16) - after.astype(np.int16))
+        return float(np.mean(diff)) < self.SEASON_SWIPE_DIFF_THRESHOLD
+
+    def _click_tower_entry(self) -> bool:
+        if not self.appear(AUTOMATON_TOWER_ENTRY, interval=2):
+            return False
+        x1, y1, x2, y2 = AUTOMATON_TOWER_ENTRY.button
+        image = getattr(self.device, "image", None)
+        if hasattr(image, "shape") and len(image.shape) >= 2:
+            height, width = image.shape[:2]
+            x1 = max(0, min(int(x1), width - 1))
+            y1 = max(0, min(int(y1), height - 1))
+            x2 = max(x1 + 1, min(int(x2), width))
+            y2 = max(y1 + 1, min(int(y2), height))
+        target = ClickButton((x1, y1, x2, y2), name=AUTOMATON_TOWER_ENTRY.name)
+        self.device.click(target)
+        return True
+
     def _enter_tower(self) -> bool:
         """Enter the tower and retain whichever local state the game restores.
 
@@ -238,6 +279,7 @@ class AutomatonTower(AutomatonTowerEntry):
             out: tower landing, floor, preparation or a pending tower modal
         """
         logger.hr("Enter Automaton Tower", level=1)
+        self.exit_reason = None
         if (
             self._is_stamina_dialog() or self._is_entry_overlay() or self._is_tower_page() or self._is_floor_page()
             or self._is_prepare_page() or self._is_device_dialog()
@@ -252,6 +294,10 @@ class AutomatonTower(AutomatonTowerEntry):
         self.ui_goto(page_combat_season, skip_first_screenshot=True)
         timeout = Timer(self.FLOOR_TIMEOUT_SECONDS, count=90).start()
         skip_first_screenshot = True
+        entry_clicked = False
+        season_miss_frames = 0
+        swipes_done = 0
+        pre_swipe_strip = None
         while True:
             if skip_first_screenshot:
                 skip_first_screenshot = False
@@ -269,10 +315,39 @@ class AutomatonTower(AutomatonTowerEntry):
                 logger.warning("Automaton Tower: tower entry timeout")
                 return False
 
-            if self.ui_page_appear(page_combat_season) and self.appear_then_click(
-                AUTOMATON_TOWER_ENTRY, interval=2
-            ):
-                continue
+            if self.ui_page_appear(page_combat_season):
+                if self._click_tower_entry():
+                    entry_clicked = True
+                    season_miss_frames = 0
+                    pre_swipe_strip = None
+                    continue
+                if not entry_clicked:
+                    current_strip = self._season_cards_strip()
+                    if pre_swipe_strip is not None:
+                        if self._season_strip_unchanged(pre_swipe_strip, current_strip):
+                            self.exit_reason = "not_in_rotation"
+                            logger.info("Automaton Tower: not in current season rotation")
+                            return False
+                        pre_swipe_strip = None
+                    season_miss_frames += 1
+                    if season_miss_frames >= self.SEASON_MISSING_STABLE_FRAMES:
+                        if swipes_done < self.SEASON_MAX_SWIPES:
+                            pre_swipe_strip = current_strip
+                            self.device.swipe(
+                                self.SEASON_SWIPE_START,
+                                self.SEASON_SWIPE_END,
+                                duration=(0.3, 0.4),
+                                name="FindAutomatonTower",
+                            )
+                            swipes_done += 1
+                            season_miss_frames = 0
+                            continue
+                        self.exit_reason = "not_in_rotation"
+                        logger.info("Automaton Tower: not in current season rotation")
+                        return False
+            else:
+                season_miss_frames = 0
+                pre_swipe_strip = None
 
             if self.ui_additional():
                 continue
@@ -728,6 +803,7 @@ class AutomatonTower(AutomatonTowerEntry):
         if getattr(self.device, "image", None) is None:
             self.device.screenshot()
         self.current_floor = None
+        self.exit_reason = None
         success = False
         human_takeover = False
         stamina_stop = False

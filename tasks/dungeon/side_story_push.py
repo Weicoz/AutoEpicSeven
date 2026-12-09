@@ -289,6 +289,8 @@ class SideStoryPushMixin:
                     cost_timeout.clear()
                     stamina_matches = stamina_matches + 1 if cost == stamina_values else 1
                     stamina_values = cost
+                    if stamina_matches < 3:
+                        continue
                 if stamina_values[1] < stamina_values[0]:
                     return 'no_stamina'
                 entered = True

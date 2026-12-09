@@ -174,17 +174,20 @@ class StoryPushReplayTests(unittest.TestCase):
 
     def test_second_supplied_sequence_restores_auto_after_story_and_returns(self):
         with ControlledClock() as clock:
-            replay = EpisodeReplay(ordered(SECOND), clock)
+            frames = ordered(SECOND)
+            # Prepare requires 3 consistent stamina frames before clicking COMBAT_START.
+            frames[3:4] = [frames[3], captured('212445-854', seconds=.1), captured('212445-854', seconds=.1)]
+            replay = EpisodeReplay(frames, clock)
             with patch.object(replay.task, '_last_star_condition', side_effect=AssertionError('Main-only condition')):
                 self.assertEqual(replay.task._push_side_story(limit=2), 'stage_limit')
             self.assertEqual(replay.task.completed_stages, 2)
             self.assertEqual(replay.clicks(SIDE_STORY_WATCH.name), [0])
             self.assertEqual(replay.clicks(SIDE_STORY_READY.name), [2])
-            self.assertEqual(replay.clicks(COMBAT_START.name), [3])
-            self.assertEqual(replay.clicks(AUTO_COMBAT.name), [13, 14])
-            self.assertEqual(replay.clicks('EPISODE_STORY_SKIP_CONFIRM'), [6, 8, 12, 17])
-            self.assertEqual(replay.clicks('COMBAT_RESULT_CLEAR'), [19])
-            self.assertEqual(replay.index, 20)
+            self.assertEqual(replay.clicks(COMBAT_START.name), [5])
+            self.assertEqual(replay.clicks(AUTO_COMBAT.name), [15, 16])
+            self.assertEqual(replay.clicks('EPISODE_STORY_SKIP_CONFIRM'), [8, 10, 14, 19])
+            self.assertEqual(replay.clicks('COMBAT_RESULT_CLEAR'), [21])
+            self.assertEqual(replay.index, 22)
             for _, name, (x1, y1, x2, y2) in replay.positions:
                 if name in (SIDE_STORY_WATCH.name, SIDE_STORY_READY.name):
                     self.assertTrue(960 <= x1 < x2 <= 1250 and 630 <= y1 < y2 <= 700)
@@ -212,13 +215,13 @@ class StoryPushReplayTests(unittest.TestCase):
 
     def test_ready_retries_but_new_prepare_starts_without_old_cooldown(self):
         frames = [captured('212443-661', seconds=seconds) for seconds in (.5, 1, 1.1)]
-        frames += [captured('212445-854', seconds=.1), captured('212502-109'),
-                   captured('212717-178'), captured('212720-853')]
+        frames += [captured('212445-854', seconds=.1)] * 3
+        frames += [captured('212502-109'), captured('212717-178'), captured('212720-853')]
         with ControlledClock() as clock:
             replay = EpisodeReplay(frames, clock)
             self.assertEqual(replay.task._push_side_story(limit=1), 'stage_limit')
             self.assertEqual(replay.clicks(SIDE_STORY_READY.name), [0, 2])
-            self.assertEqual(replay.clicks(COMBAT_START.name), [3])
+            self.assertEqual(replay.clicks(COMBAT_START.name), [5])
             self.assertEqual(replay.task.completed_stages, 1)
 
     def test_paid_watch_waits_through_debit_and_requires_entry_evidence(self):
@@ -348,7 +351,8 @@ class StoryPushReplayTests(unittest.TestCase):
 
     def test_prepare_affordability_has_no_main_star_read(self):
         with ControlledClock() as clock:
-            replay = EpisodeReplay([scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 0))], clock)
+            frames = [scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 0))] * 3
+            replay = EpisodeReplay(frames, clock)
             with patch.object(replay.task, '_last_star_condition', side_effect=AssertionError('Main-only condition')):
                 self.assertEqual(replay.task._push_side_story(), 'no_stamina')
             self.assertEqual(replay.actions, [])
@@ -363,6 +367,42 @@ class StoryPushReplayTests(unittest.TestCase):
                 self.assertEqual(replay.task._push_side_story(), 'wrong_start_page')
             self.assertEqual(read.call_count, 5)
             self.assertEqual(replay.actions, [])
+
+    def test_prepare_stamina_debounces_until_three_consistent_frames(self):
+        # Transient low-stamina / mismatched OCR frames must neither abort nor start
+        # combat until 3 consecutive identical readings confirm affordability.
+        frames = [
+            scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 0), seconds=.1),
+            scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 0), seconds=.1),
+            scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 60), seconds=.1),
+            scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 59), seconds=.1),
+            scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 60), seconds=.1),
+            scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 60), seconds=.1),
+            scene(REPEAT_COMBAT_MENU.name, COMBAT_START.name, stamina=(20, 60), seconds=.1),
+            scene('COMBAT_RESULT_CLEAR', seconds=.1),
+            story_list('下一段', SIDE_STORY_WATCH.name, seconds=.1),
+        ]
+        with ControlledClock() as clock:
+            replay = EpisodeReplay(frames, clock)
+            self.assertEqual(replay.task._push_side_story(limit=1), 'stage_limit')
+            self.assertEqual(replay.clicks(COMBAT_START.name), [6])
+            self.assertEqual(replay.task.completed_stages, 1)
+
+    def test_skip_confirm_and_clear_use_one_second_interval_with_debounce(self):
+        frames = [
+            scene('EPISODE_STORY_SKIP_CHECK', 'EPISODE_STORY_SKIP_CONFIRM', seconds=.1),
+            scene('EPISODE_STORY_SKIP_CHECK', 'EPISODE_STORY_SKIP_CONFIRM', seconds=.5),
+            scene('EPISODE_STORY_SKIP_CHECK', 'EPISODE_STORY_SKIP_CONFIRM', seconds=.6),
+            scene('COMBAT_RESULT_CLEAR', seconds=.1),
+            scene('COMBAT_RESULT_CLEAR', seconds=.5),
+            scene('COMBAT_RESULT_CLEAR', seconds=.6),
+            story_list('下一段', SIDE_STORY_WATCH.name, seconds=.1),
+        ]
+        with ControlledClock() as clock:
+            replay = EpisodeReplay(frames, clock)
+            self.assertEqual(replay.task._push_side_story(limit=1), 'stage_limit')
+            self.assertEqual(replay.clicks('EPISODE_STORY_SKIP_CONFIRM'), [0, 2])
+            self.assertEqual(replay.clicks('COMBAT_RESULT_CLEAR'), [3, 5])
 
     def test_wrong_mode_and_unavailable_auto_stop_without_clicks(self):
         with ControlledClock() as clock:
@@ -748,3 +788,24 @@ class StoryIntroTests(unittest.TestCase):
             self.assertTrue(replay.task._story_visible())
             self.assertTrue(replay.task._handle_story_skip())
             self.assertEqual(replay.actions, [(1, EPISODE_STORY_SKIP.name)])
+
+    def test_story_intro_allows_single_retry_after_three_seconds_dwell(self):
+        frames = [
+            scene(fixture='20261029-story-intro-before', seconds=.5),
+            scene(fixture='20261029-story-intro-before', seconds=1.5),
+            scene(fixture='20261029-story-intro-before', seconds=1.6),
+            scene(fixture='20261029-story-intro-before', seconds=5.0),
+            scene(fixture='20261029-story-intro-skip', seconds=.1),
+        ]
+        with ControlledClock() as clock:
+            replay = EpisodeReplay(frames, clock)
+            changed = []
+            for idx in range(len(frames)):
+                if idx:
+                    replay.screenshot()
+                changed.append(replay.task._handle_story_skip())
+            self.assertEqual(changed, [True, False, True, False, True])
+            self.assertEqual(
+                replay.actions,
+                [(0, 'STORY_INTRO_REVEAL'), (2, 'STORY_INTRO_REVEAL'), (4, EPISODE_STORY_SKIP.name)],
+            )

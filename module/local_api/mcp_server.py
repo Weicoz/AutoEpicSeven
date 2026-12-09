@@ -7,6 +7,7 @@ import sys
 from typing import Any, TextIO
 
 from module.local_api.client import (
+    UNSET,
     LocalApiClient,
     LocalApiError,
     json_dumps,
@@ -39,6 +40,26 @@ _TOOL_SPECS: tuple[tuple[str, str, dict[str, dict[str, Any]], tuple[str, ...]], 
     ("aes_upstream", "Check upstream Rea1-ms/AutoEpicSeven commits, activity scripts, calendar, and conflicts.", {
         "fetch": {"type": "boolean", "default": True},
     }, ()),
+    ("aes_tower_config", "Read or update Automaton Tower standalone settings (stamina, active_profile, debug_enabled) and list profiles.", {
+        "config": _CFG,
+        "stamina": {
+            "type": "object",
+            "description": "Optional stamina refill settings: {'enabled': bool, 'reserve_leaves': int >= 0}.",
+            "properties": {
+                "enabled": {"type": "boolean"},
+                "reserve_leaves": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        },
+        "active_profile": {
+            "type": ["string", "null"],
+            "description": "Optional active profile id (e.g. 'builtin:...') or null to clear.",
+        },
+        "debug_enabled": {
+            "type": "boolean",
+            "description": "Optional toggle for Automaton Tower debug captures.",
+        },
+    }, ()),
 )
 TOOLS: list[dict[str, Any]] = [
     {"name": n, "description": d, "inputSchema": {"type": "object", "properties": p, **({"required": list(r)} if r else {}), "additionalProperties": False}}
@@ -59,6 +80,24 @@ def _parse_lines(args: dict[str, Any]) -> int:
     return val
 
 
+def _call_tower_config(client: LocalApiClient, args: dict[str, Any]) -> dict[str, Any]:
+    if unknown := set(args) - {"config", "stamina", "active_profile", "debug_enabled"}:
+        raise ValueError(f"Unknown aes_tower_config parameter(s): {sorted(unknown)}")
+    has_stamina = "stamina" in args
+    has_active = "active_profile" in args
+    has_debug = "debug_enabled" in args
+    if not (has_stamina or has_active or has_debug):
+        return client.get_tower_settings(args.get("config"))
+    if has_debug and type(args["debug_enabled"]) is not bool:
+        raise TypeError(f"Parameter 'debug_enabled' must be a boolean, got {args['debug_enabled']!r}")
+    return client.update_tower_settings(
+        config=args.get("config"),
+        stamina=args["stamina"] if has_stamina else UNSET,
+        active_profile=args["active_profile"] if has_active else UNSET,
+        debug_enabled=args["debug_enabled"] if has_debug else UNSET,
+    )
+
+
 class StdioMcpServer:
     def __init__(self, client: LocalApiClient | None = None) -> None:
         self.client = client or LocalApiClient()
@@ -76,6 +115,7 @@ class StdioMcpServer:
             "aes_stop": lambda: c.stop(args.get("config"), require_bool(args, "all", False)),
             "aes_logs": lambda: c.logs(args.get("config"), _parse_lines(args)),
             "aes_upstream": lambda: c.upstream(require_bool(args, "fetch", True)),
+            "aes_tower_config": lambda: _call_tower_config(c, args),
         }
         if name not in handlers:
             raise ValueError(f"Unknown tool: {name}")

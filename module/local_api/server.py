@@ -318,6 +318,121 @@ def update_config_data(config_name: str | None, updates: Any) -> dict[str, Any]:
     return _apply_prepared_updates(selected, _prepare_config_updates(updates, _load_meta(ARGS_JSON_PATH)))
 
 
+def _tower_profile_store() -> Any:
+    from tasks.automaton_tower.profile_store import ProfileStore
+
+    return ProfileStore(root=ROOT_DIR)
+
+
+def _resolve_tower_account(config_name: str | None) -> str:
+    from tasks.automaton_tower.profile_store import safe_component
+
+    if config_name is not None:
+        safe_component(config_name)
+    selected = _resolve_config_name(config_name)
+    return safe_component(selected)
+
+
+def _read_automaton_tower_settings(account: str, store: Any) -> dict[str, Any]:
+    stamina = store.stamina(account)
+    return {
+        "config": account,
+        "stamina": {
+            "enabled": stamina.enabled,
+            "reserve_leaves": stamina.reserve_leaves,
+        },
+        "active_profile": store.active_id(account),
+        "debug_enabled": store.debug_enabled(account),
+        "profiles": [
+            {
+                "id": item.id,
+                "name": item.name,
+                "builtin": item.builtin,
+                **({"error": item.error} if item.error is not None else {}),
+            }
+            for item in store.list_profiles()
+        ],
+    }
+
+
+def get_automaton_tower_settings(config_name: str | None = None) -> dict[str, Any]:
+    account = _resolve_tower_account(config_name)
+    return _read_automaton_tower_settings(account, _tower_profile_store())
+
+
+def update_automaton_tower_settings(config_name: str | None, payload: Any) -> dict[str, Any]:
+    from tasks.automaton_tower.profile_store import StaminaSettings
+
+    if not isinstance(payload, dict):
+        raise TypeError("Automaton tower settings payload must be a JSON object")
+    allowed = {"config", "stamina", "active_profile", "debug_enabled"}
+    if unknown := set(payload) - allowed:
+        raise ValueError(f"Unknown automaton tower setting key(s): {sorted(unknown)}")
+    has_stamina = "stamina" in payload
+    has_active = "active_profile" in payload
+    has_debug = "debug_enabled" in payload
+    if not (has_stamina or has_active or has_debug):
+        raise ValueError("At least one of 'stamina', 'active_profile', or 'debug_enabled' must be provided")
+
+    cfg_override = payload.get("config")
+    if cfg_override is not None and not isinstance(cfg_override, str):
+        raise TypeError(f"Parameter 'config' must be a string, got {cfg_override!r}")
+    account = _resolve_tower_account(cfg_override or config_name)
+    store = _tower_profile_store()
+
+    raw_stamina: dict[str, Any] = {}
+    if has_stamina:
+        st_in = payload["stamina"]
+        if not isinstance(st_in, dict) or not st_in:
+            raise ValueError("Parameter 'stamina' must be a non-empty JSON object")
+        if bad_st := set(st_in) - {"enabled", "reserve_leaves"}:
+            raise ValueError(f"Unknown stamina setting key(s): {sorted(bad_st)}")
+        if "enabled" in st_in and type(st_in["enabled"]) is not bool:
+            raise TypeError(f"Parameter 'stamina.enabled' must be a boolean, got {st_in['enabled']!r}")
+        if "reserve_leaves" in st_in and (type(st_in["reserve_leaves"]) is not int or st_in["reserve_leaves"] < 0):
+            raise ValueError(
+                f"Parameter 'stamina.reserve_leaves' must be a non-negative integer, got {st_in['reserve_leaves']!r}"
+            )
+        raw_stamina = st_in
+
+    raw_active: str | None = None
+    if has_active:
+        act_in = payload["active_profile"]
+        if act_in is not None:
+            if not isinstance(act_in, str) or not act_in:
+                raise ValueError(f"Parameter 'active_profile' must be a non-empty string or null, got {act_in!r}")
+            store.load(act_in)
+            raw_active = act_in
+
+    raw_debug = False
+    if has_debug:
+        dbg_in = payload["debug_enabled"]
+        if type(dbg_in) is not bool:
+            raise TypeError(f"Parameter 'debug_enabled' must be a boolean, got {dbg_in!r}")
+        raw_debug = dbg_in
+
+    with _CONFIG_LOCK:
+        updated: dict[str, Any] = {}
+        if has_stamina:
+            cur = store.stamina(account)
+            new_stamina = StaminaSettings(
+                enabled=raw_stamina.get("enabled", cur.enabled),
+                reserve_leaves=raw_stamina.get("reserve_leaves", cur.reserve_leaves),
+            )
+            store.set_stamina(account, new_stamina)
+            updated["stamina"] = {"enabled": new_stamina.enabled, "reserve_leaves": new_stamina.reserve_leaves}
+        if has_active:
+            store.activate(account, raw_active)
+            updated["active_profile"] = raw_active
+        if has_debug:
+            store.set_debug_enabled(account, raw_debug)
+            updated["debug_enabled"] = raw_debug
+        snapshot = _read_automaton_tower_settings(account, store)
+
+    logger.info(f"[LocalAPI] Save automaton tower settings config={account}, updated={updated}")
+    return {**snapshot, "updated": updated}
+
+
 def run_task_action(config_name: str | None, task: str, replace_running: bool = False, updates: dict[str, Any] | None = None) -> dict[str, Any]:
     if not isinstance(task, str) or not (task := task.strip()):
         raise ValueError("task is required (use 'alas' for full scheduler or a task name)")
@@ -485,8 +600,11 @@ class _LocalApiHandler(BaseHTTPRequestHandler):
                 ("GET", "/api/v1/status"): lambda: build_status(cfg_q),
                 ("GET", "/api/v1/tasks"): lambda: build_task_catalog(cfg_q, qs.get("group", [None])[0], str(qs.get("schema", ["0"])[0]).lower() in ("1", "true", "yes")),
                 ("GET", "/api/v1/config"): lambda: get_config_data(cfg_q, qs.get("task", [None])[0]),
+                ("GET", "/api/v1/automaton-tower/settings"): lambda: get_automaton_tower_settings(cfg_q),
                 ("GET", "/api/v1/logs"): lambda: get_logs_data(cfg_q, int(qs.get("lines", ["50"])[0])),
                 ("PATCH", "/api/v1/config"): lambda: update_config_data((b := self._read_json_body()).get("config") or cfg_q, b.get("updates")),
+                ("POST", "/api/v1/automaton-tower/settings"): lambda: update_automaton_tower_settings(cfg_q, self._read_json_body()),
+                ("PATCH", "/api/v1/automaton-tower/settings"): lambda: update_automaton_tower_settings(cfg_q, self._read_json_body()),
                 ("POST", "/api/v1/run"): lambda: run_task_action((b := self._read_json_body()).get("config") or cfg_q, b.get("task", ""), require_bool(b, "replace_running", False), b.get("updates")),
                 ("POST", "/api/v1/stop"): lambda: stop_task_action((b := self._read_json_body()).get("config") or cfg_q, require_bool(b, "all", False)),
             }
