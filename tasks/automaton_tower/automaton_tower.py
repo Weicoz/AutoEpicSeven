@@ -103,6 +103,10 @@ class AutomatonTower(AutomatonTowerEntry):
     SEASON_SWIPE_END = (420, 420)
     SEASON_MAX_SWIPES = 2
     SEASON_MISSING_STABLE_FRAMES = 3
+    SEASON_MISSING_MIN_SECONDS = 1.0
+    SEASON_SETTLE_MIN_SECONDS = 0.6
+    SEASON_SETTLE_MAX_SECONDS = 1.5
+    SEASON_SETTLE_DIFF_THRESHOLD = 3.0
     SEASON_SWIPE_DIFF_THRESHOLD = 5.0
     stamina_settings = StaminaSettings()
     exit_reason: str | None = None
@@ -250,23 +254,48 @@ class AutomatonTower(AutomatonTowerEntry):
             return None
         return image[y1:y2, x1:x2].copy()
 
-    def _season_strip_unchanged(self, before, after) -> bool:
+    def _season_strip_diff(self, before, after) -> float | None:
         if before is None or after is None or before.shape != after.shape:
-            return False
+            return None
         diff = np.abs(before.astype(np.int16) - after.astype(np.int16))
-        return float(np.mean(diff)) < self.SEASON_SWIPE_DIFF_THRESHOLD
+        return float(np.mean(diff))
+
+    def _season_strip_unchanged(self, before, after) -> bool:
+        diff = self._season_strip_diff(before, after)
+        return diff is not None and diff < self.SEASON_SWIPE_DIFF_THRESHOLD
+
+    def _swipe_season_cards(self) -> None:
+        drag = getattr(self.device, "drag", None)
+        if callable(drag):
+            drag(
+                self.SEASON_SWIPE_START,
+                self.SEASON_SWIPE_END,
+                name="FindAutomatonTower",
+            )
+            return
+        self.device.swipe(
+            self.SEASON_SWIPE_START,
+            self.SEASON_SWIPE_END,
+            duration=(0.3, 0.4),
+            name="FindAutomatonTower",
+        )
 
     def _click_tower_entry(self) -> bool:
         if not self.appear(AUTOMATON_TOWER_ENTRY, interval=2):
             return False
         x1, y1, x2, y2 = AUTOMATON_TOWER_ENTRY.button
+        min_x, min_y, max_x, max_y = self.SEASON_CARDS_AREA
         image = getattr(self.device, "image", None)
         if hasattr(image, "shape") and len(image.shape) >= 2:
             height, width = image.shape[:2]
-            x1 = max(0, min(int(x1), width - 1))
-            y1 = max(0, min(int(y1), height - 1))
-            x2 = max(x1 + 1, min(int(x2), width))
-            y2 = max(y1 + 1, min(int(y2), height))
+            min_x = max(0, min_x)
+            min_y = max(0, min_y)
+            max_x = min(width, max_x)
+            max_y = min(height, max_y)
+        x1 = max(min_x, min(int(x1), max_x - 1))
+        y1 = max(min_y, min(int(y1), max_y - 1))
+        x2 = max(x1 + 1, min(int(x2), max_x))
+        y2 = max(y1 + 1, min(int(y2), max_y))
         target = ClickButton((x1, y1, x2, y2), name=AUTOMATON_TOWER_ENTRY.name)
         self.device.click(target)
         return True
@@ -296,8 +325,13 @@ class AutomatonTower(AutomatonTowerEntry):
         skip_first_screenshot = True
         entry_clicked = False
         season_miss_frames = 0
+        season_miss_timer = Timer(self.SEASON_MISSING_MIN_SECONDS, count=0).clear()
         swipes_done = 0
         pre_swipe_strip = None
+        settling_after_swipe = False
+        settle_timer = Timer(self.SEASON_SETTLE_MIN_SECONDS, count=0).clear()
+        settle_max_timer = Timer(self.SEASON_SETTLE_MAX_SECONDS, count=0).clear()
+        settle_prev_strip = None
         while True:
             if skip_first_screenshot:
                 skip_first_screenshot = False
@@ -315,10 +349,42 @@ class AutomatonTower(AutomatonTowerEntry):
                 logger.warning("Automaton Tower: tower entry timeout")
                 return False
 
+            if self.ui_additional():
+                season_miss_frames = 0
+                season_miss_timer.clear()
+                pre_swipe_strip = None
+                settling_after_swipe = False
+                settle_timer.clear()
+                settle_max_timer.clear()
+                settle_prev_strip = None
+                continue
+
             if self.ui_page_appear(page_combat_season):
+                if settling_after_swipe:
+                    current_strip = self._season_cards_strip()
+                    if current_strip is None:
+                        if not settle_timer.reached():
+                            continue
+                    else:
+                        frame_diff = self._season_strip_diff(settle_prev_strip, current_strip)
+                        settle_prev_strip = current_strip
+                        still = frame_diff is not None and frame_diff < self.SEASON_SETTLE_DIFF_THRESHOLD
+                        settled = (
+                            still
+                            or (frame_diff is None and settle_timer.reached())
+                            or settle_max_timer.reached()
+                        )
+                        if not settled:
+                            continue
+                    settling_after_swipe = False
+                    settle_timer.clear()
+                    settle_max_timer.clear()
+                    settle_prev_strip = None
+
                 if self._click_tower_entry():
                     entry_clicked = True
                     season_miss_frames = 0
+                    season_miss_timer.clear()
                     pre_swipe_strip = None
                     continue
                 if not entry_clicked:
@@ -329,28 +395,32 @@ class AutomatonTower(AutomatonTowerEntry):
                             logger.info("Automaton Tower: not in current season rotation")
                             return False
                         pre_swipe_strip = None
+                    if not season_miss_timer.started():
+                        season_miss_timer.start()
                     season_miss_frames += 1
-                    if season_miss_frames >= self.SEASON_MISSING_STABLE_FRAMES:
+                    if season_miss_frames >= self.SEASON_MISSING_STABLE_FRAMES and season_miss_timer.reached():
                         if swipes_done < self.SEASON_MAX_SWIPES:
                             pre_swipe_strip = current_strip
-                            self.device.swipe(
-                                self.SEASON_SWIPE_START,
-                                self.SEASON_SWIPE_END,
-                                duration=(0.3, 0.4),
-                                name="FindAutomatonTower",
-                            )
+                            self._swipe_season_cards()
                             swipes_done += 1
                             season_miss_frames = 0
+                            season_miss_timer.clear()
+                            settling_after_swipe = True
+                            settle_timer.reset()
+                            settle_max_timer.reset()
+                            settle_prev_strip = None
                             continue
                         self.exit_reason = "not_in_rotation"
                         logger.info("Automaton Tower: not in current season rotation")
                         return False
             else:
                 season_miss_frames = 0
+                season_miss_timer.clear()
                 pre_swipe_strip = None
-
-            if self.ui_additional():
-                continue
+                settling_after_swipe = False
+                settle_timer.clear()
+                settle_max_timer.clear()
+                settle_prev_strip = None
 
     def _enter_floor(self, skip_first_screenshot=True) -> bool:
         """Open the current floor and the existing team.

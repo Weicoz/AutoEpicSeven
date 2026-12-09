@@ -535,6 +535,42 @@ class LocalApiTests(unittest.TestCase):
                 self.assertEqual(after_bad["active_profile"], valid_profile_id)
                 self.assertIs(after_bad["debug_enabled"], True)
 
+                # Explicit empty string config in POST/PATCH must return 400 (never fall back to default)
+                for method in ("POST", "PATCH"):
+                    with self.subTest(empty_config_method=method), self.assertRaises(LocalApiError) as empty_cfg:
+                        self.client.request(
+                            method,
+                            "/api/v1/automaton-tower/settings",
+                            body={"config": "", "debug_enabled": False},
+                        )
+                    self.assertEqual(empty_cfg.exception.status, 400)
+                self.assertIs(self.client.get_tower_settings(config="e7_global")["debug_enabled"], True)
+
+                # Concurrent GET/POST reads and atomic activate() writes never observe torn JSON
+                import concurrent.futures
+
+                def _concurrent_op(i: int) -> None:
+                    if i % 2 == 0:
+                        self.client.update_tower_settings(
+                            config="e7_global",
+                            stamina={"reserve_leaves": i},
+                            active_profile=valid_profile_id if (i // 2) % 2 == 0 else None,
+                            debug_enabled=(i % 4 == 0),
+                        )
+                    else:
+                        snap = self.client.get_tower_settings(config="e7_global")
+                        self.assertEqual(snap["config"], "e7_global")
+                        self.assertIn("stamina", snap)
+
+                with (
+                    patch("module.local_api.server.logger.info"),
+                    concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool,
+                ):
+                    futs = [pool.submit(_concurrent_op, i) for i in range(16)]
+                    for fut in futs:
+                        fut.result()
+                self.assertEqual(list((tmp_root / "config" / "automaton_tower").rglob("*.tmp")), [])
+
                 # CLI tower-config get/set roundtrip (flags and key=value pairs)
                 buf = io.StringIO()
                 with patch("module.local_api.server.logger.info"), patch("sys.stdout", buf):

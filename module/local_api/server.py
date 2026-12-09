@@ -357,7 +357,9 @@ def _read_automaton_tower_settings(account: str, store: Any) -> dict[str, Any]:
 
 def get_automaton_tower_settings(config_name: str | None = None) -> dict[str, Any]:
     account = _resolve_tower_account(config_name)
-    return _read_automaton_tower_settings(account, _tower_profile_store())
+    store = _tower_profile_store()
+    with _CONFIG_LOCK:
+        return _read_automaton_tower_settings(account, store)
 
 
 def update_automaton_tower_settings(config_name: str | None, payload: Any) -> dict[str, Any]:
@@ -375,9 +377,14 @@ def update_automaton_tower_settings(config_name: str | None, payload: Any) -> di
         raise ValueError("At least one of 'stamina', 'active_profile', or 'debug_enabled' must be provided")
 
     cfg_override = payload.get("config")
-    if cfg_override is not None and not isinstance(cfg_override, str):
-        raise TypeError(f"Parameter 'config' must be a string, got {cfg_override!r}")
-    account = _resolve_tower_account(cfg_override or config_name)
+    if cfg_override is not None:
+        if not isinstance(cfg_override, str):
+            raise TypeError(f"Parameter 'config' must be a string, got {cfg_override!r}")
+        if not cfg_override:
+            raise ValueError("Parameter 'config' must be a non-empty string")
+        account = _resolve_tower_account(cfg_override)
+    else:
+        account = _resolve_tower_account(config_name)
     store = _tower_profile_store()
 
     raw_stamina: dict[str, Any] = {}

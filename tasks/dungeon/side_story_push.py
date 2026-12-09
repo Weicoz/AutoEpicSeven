@@ -281,16 +281,16 @@ class SideStoryPushMixin:
                     cost = self._prepare_stamina()
                     if cost is None:
                         stamina_values, stamina_matches = None, 0
+                    else:
+                        stamina_matches = stamina_matches + 1 if cost == stamina_values else 1
+                        stamina_values = cost
+                    if stamina_matches < 3:
                         if not cost_timeout.started():
                             cost_timeout.start()
                         elif cost_timeout.reached():
                             return 'unreadable_stamina'
                         continue
                     cost_timeout.clear()
-                    stamina_matches = stamina_matches + 1 if cost == stamina_values else 1
-                    stamina_values = cost
-                    if stamina_matches < 3:
-                        continue
                 if stamina_values[1] < stamina_values[0]:
                     return 'no_stamina'
                 entered = True

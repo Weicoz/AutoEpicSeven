@@ -388,6 +388,25 @@ class StoryPushReplayTests(unittest.TestCase):
             self.assertEqual(replay.clicks(COMBAT_START.name), [6])
             self.assertEqual(replay.task.completed_stages, 1)
 
+    def test_prepare_stamina_jitter_between_valid_values_times_out_cleanly(self):
+        # Alternating valid OCR values must NOT reset cost_timeout; once 12s elapses
+        # without 3 consecutive identical readings, exit cleanly with unreadable_stamina.
+        frames = [
+            scene(
+                REPEAT_COMBAT_MENU.name,
+                COMBAT_START.name,
+                stamina=(12, 398) if idx % 2 == 0 else (12, 399),
+                seconds=2.0,
+            )
+            for idx in range(10)
+        ]
+        with ControlledClock() as clock:
+            started = clock.now
+            replay = EpisodeReplay(frames, clock)
+            self.assertEqual(replay.task._push_side_story(), 'unreadable_stamina')
+            self.assertLess(clock.now - started, 20.0)
+            self.assertEqual(replay.actions, [])
+
     def test_skip_confirm_and_clear_use_one_second_interval_with_debounce(self):
         frames = [
             scene('EPISODE_STORY_SKIP_CHECK', 'EPISODE_STORY_SKIP_CONFIRM', seconds=.1),

@@ -18,7 +18,14 @@ def match_route_entry(button: ButtonWrapper, image, prefer_lower: bool | None = 
         # from an earlier frame. Freeze the successful candidate's coordinates
         # now; later matching attempts can mutate Button offsets even on failure.
         area = area_offset(candidate.area, candidate._button_offset)
-        click = ClickButton(area=area, button=candidate.button, name=button.name)
+        bx1, by1, bx2, by2 = candidate.button
+        if hasattr(image, "shape") and len(image.shape) >= 2:
+            height, width = image.shape[:2]
+            bx1 = max(0, min(int(bx1), width - 1))
+            by1 = max(0, min(int(by1), height - 1))
+            bx2 = max(bx1 + 1, min(int(bx2), width))
+            by2 = max(by1 + 1, min(int(by2), height))
+        click = ClickButton(area=area, button=(bx1, by1, bx2, by2), name=button.name)
         logger.info(f"UI route entry matched: {button.name}, asset={candidate.file}, button={click.button}")
         return click
     return None

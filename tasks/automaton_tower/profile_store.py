@@ -186,8 +186,7 @@ class ProfileStore:
         if profile_id is not None:
             self.load(profile_id)
         self.instances.mkdir(parents=True, exist_ok=True)
-        path.write_text(
+        atomic_write(
+            str(path),
             json.dumps({"profile": profile_id}, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-            newline="\n",
         )
